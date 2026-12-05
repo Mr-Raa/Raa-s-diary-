@@ -42,8 +42,8 @@ function createAiClient() {
   }
 }
 
-function buildUserContextSnapshot(userId: string) {
-  const settings = getSettings(userId);
+async function buildUserContextSnapshot(userId: string) {
+  const settings = await getSettings(userId);
   const tz = settings.timezone || 'Asia/Kolkata';
   const today = getTodayInTimezone(tz);
   const yesterday = addDays(today, -1);
@@ -55,27 +55,27 @@ function buildUserContextSnapshot(userId: string) {
     hour12: false,
   }).format(new Date());
 
-  const todayCtx = getDayContext(userId, today, today);
-  const yesterdayCtx = getDayContext(userId, yesterday, today);
-  const allTasks = getTasks(userId);
+  const todayCtx = await getDayContext(userId, today, today);
+  const yesterdayCtx = await getDayContext(userId, yesterday, today);
+  const allTasks = await getTasks(userId);
   const upcomingTasks = allTasks.filter((t) => t.dueDate > today && t.status !== 'Completed').slice(0, 12);
-  const upcomingEvents = getCalendarEvents(userId).filter((e) => e.date >= today).slice(0, 12);
-  const goals = getGoals(userId).slice(0, 8);
-  const studySubjects = getStudySubjects(userId);
-  const workProjects = getWorkProjects(userId);
-  const recentNotes = getNotes(userId).slice(0, 6);
-  const alarms = getAlarms(userId);
-  const habits = getHabits(userId);
-  const routines = getRoutines(userId, today);
+  const upcomingEvents = (await getCalendarEvents(userId)).filter((e) => e.date >= today).slice(0, 12);
+  const goals = (await getGoals(userId)).slice(0, 8);
+  const studySubjects = await getStudySubjects(userId);
+  const workProjects = await getWorkProjects(userId);
+  const recentNotes = (await getNotes(userId)).slice(0, 6);
+  const alarms = await getAlarms(userId);
+  const habits = await getHabits(userId);
+  const routines = await getRoutines(userId, today);
   const weeklyTrend = buildDateRangeAnalytics({
     endDate: today,
     daysCount: 7,
     routines,
-    routineOccurrences: getAllRoutineOccurrences(userId),
+    routineOccurrences: await getAllRoutineOccurrences(userId),
     tasks: allTasks,
-    studySessions: getStudySessions(userId),
-    workSessions: getWorkSessions(userId),
-    focusSessions: getFocusSessions(userId),
+    studySessions: await getStudySessions(userId),
+    workSessions: await getWorkSessions(userId),
+    focusSessions: await getFocusSessions(userId),
     habits,
   });
 
@@ -120,7 +120,7 @@ function buildUserContextSnapshot(userId: string) {
       })),
       ...(() => {
         const redacted = redactPrivateJournalForAi(
-          Boolean(getSettings(userId).aiShareJournalConsent),
+          Boolean(settings.aiShareJournalConsent),
           todayCtx.diaryLogs.map((d) => ({
             time: d.entryTime,
             title: d.title,
@@ -138,7 +138,7 @@ function buildUserContextSnapshot(userId: string) {
         };
       })(),
       focusMinutesToday: todayCtx.focusSessions.reduce((s, f) => s + f.actualMinutes, 0),
-      healthTrackersToday: getTrackerEntries(userId, today).map((t) => ({
+      healthTrackersToday: (await getTrackerEntries(userId, today)).map((t) => ({
         tracker: t.trackerKey,
         value: `${t.valueNumber} ${t.unit}`,
         label: t.label,
@@ -158,10 +158,10 @@ function buildUserContextSnapshot(userId: string) {
       studyMinutes: yesterdayCtx.studySessions.reduce((s, x) => s + x.durationMinutes, 0),
       workMinutes: yesterdayCtx.workSessions.reduce((s, x) => s + x.durationMinutes, 0),
       diaryLogsCount: yesterdayCtx.diaryLogs.length,
-      journalMood: getSettings(userId).aiShareJournalConsent ? (yesterdayCtx.journal?.mood || '') : '',
-      journalReflection: getSettings(userId).aiShareJournalConsent ? (yesterdayCtx.journal?.reflection || '') : '',
+      journalMood: (await getSettings(userId)).aiShareJournalConsent ? (yesterdayCtx.journal?.mood || '') : '',
+      journalReflection: (await getSettings(userId)).aiShareJournalConsent ? (yesterdayCtx.journal?.reflection || '') : '',
     },
-    aiMemories: getAiMemories(userId).map((m) => ({ category: m.category, content: m.content })),
+    aiMemories: (await getAiMemories(userId)).map((m) => ({ category: m.category, content: m.content })),
     alarms: alarms.map((a) => ({
       id: a.id,
       title: a.title,
@@ -221,19 +221,19 @@ function parseProposedActions(rawText: string): { cleanText: string; proposedAct
   return { cleanText, proposedActions: [] };
 }
 
-function runSmartLocalAi(
+async function runSmartLocalAi(
   params: {
     message: string;
     voiceMode?: boolean;
     history: Array<{ role: 'user' | 'assistant'; content: string }>;
   },
-  snapshot: ReturnType<typeof buildUserContextSnapshot>
-): {
+  snapshot: Awaited<ReturnType<typeof buildUserContextSnapshot>>
+): Promise<{
   reply: string;
   modelUsed: string;
   thinkingUsed: boolean;
   proposedActions: AiProposedAction[];
-} {
+}> {
   const msg = (params.message || '').toLowerCase();
   const isHi =
     msg.includes('प्लान') ||
@@ -574,11 +574,11 @@ export async function runMyDayAiChat(params: {
   thinkingUsed: boolean;
   proposedActions: AiProposedAction[];
 }> {
-  const snapshot = buildUserContextSnapshot(params.userId);
+  const snapshot = await buildUserContextSnapshot(params.userId);
   const ai = createAiClient();
 
   if (!ai) {
-    return runSmartLocalAi(params, snapshot);
+    return await runSmartLocalAi(params, snapshot);
   }
 
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
@@ -664,7 +664,7 @@ Only include <proposed_actions> when concrete saved actions or module navigation
     };
   } catch (err) {
     console.warn('Gemini API call failed, using smart local fallback:', err);
-    return runSmartLocalAi(params, snapshot);
+    return await runSmartLocalAi(params, snapshot);
   }
 }
 
@@ -672,7 +672,7 @@ export async function generateQuickDashboardInsight(userId: string): Promise<{
   insight: string;
   modelUsed: string;
 }> {
-  const snapshot = buildUserContextSnapshot(userId);
+  const snapshot = await buildUserContextSnapshot(userId);
   const ai = createAiClient();
   if (!ai) {
     const pendingCount = snapshot.todaySummary.tasks.filter((t) => t.status !== 'Completed').length;
@@ -708,8 +708,8 @@ const affirmationCache = new Map<string, DailyAffirmation>();
 export async function generateDailyAffirmation(
   userId: string,
   forceRefresh = false
-): Promise<DailyAffirmation> {
-  const snapshot = buildUserContextSnapshot(userId);
+):Promise<DailyAffirmation> {
+  const snapshot = await buildUserContextSnapshot(userId);
   const cacheKey = `${userId}::${snapshot.today}::${snapshot.languagePreference}`;
   if (!forceRefresh) {
     const cached = affirmationCache.get(cacheKey);
@@ -793,8 +793,8 @@ export async function generateDailyAffirmation(
   }
 }
 
-export async function generateAiDailySchedule(userId: string): Promise<AiDailyPlan> {
-  const snapshot = buildUserContextSnapshot(userId);
+export async function generateAiDailySchedule(userId: string):Promise<AiDailyPlan> {
+  const snapshot = await buildUserContextSnapshot(userId);
   const ai = createAiClient();
   if (!ai) {
     // Generate a clean local plan from pending tasks

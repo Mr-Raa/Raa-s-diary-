@@ -8,6 +8,7 @@ import type { NextFunction, Request, Response } from 'express';
 export function isStrictAuthRequired(env = process.env): boolean {
   if (env.REQUIRE_AUTH === 'true') return true;
   if (env.REQUIRE_AUTH === 'false' || env.ALLOW_SINGLE_USER_LOCAL === 'true') return false;
+  if (env.VERCEL) return true;
   if (env.NODE_ENV === 'production') {
     const host = (env.BIND_HOST || '0.0.0.0').trim();
     return host !== '127.0.0.1' && host !== 'localhost' && host !== '::1';

@@ -34,8 +34,8 @@ import type {
 } from '../src/types';
 import { validateBackupPayloadStructure } from '../src/utils/studioValidation';
 
-export function getHandwritingProfiles(userId: string): HandwritingProfileRecord[] {
-  const rows = db
+export async function getHandwritingProfiles(userId: string):Promise<HandwritingProfileRecord[]> {
+  const rows = await db
     .prepare('SELECT * FROM handwriting_profiles WHERE user_id = ? ORDER BY is_default DESC, updated_at DESC')
     .all(userId) as Array<Record<string, unknown>>;
 
@@ -72,20 +72,20 @@ export function getHandwritingProfiles(userId: string): HandwritingProfileRecord
   }));
 }
 
-export function upsertHandwritingProfile(
+export async function upsertHandwritingProfile(
   userId: string,
   input: Partial<HandwritingProfileRecord> & { id?: string }
-): HandwritingProfileRecord {
+):Promise<HandwritingProfileRecord> {
   const now = new Date().toISOString();
   const existing = input.id
-    ? (db
+    ? (await db
         .prepare('SELECT * FROM handwriting_profiles WHERE id = ? AND user_id = ?')
         .get(input.id, userId) as Record<string, unknown> | undefined)
     : undefined;
 
   const id = existing ? String(existing.id) : input.id || uid('hwp');
   const existingTotal = (
-    db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
+    await db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
   ).c;
 
   const isDefault =
@@ -96,7 +96,7 @@ export function upsertHandwritingProfile(
       : existingTotal === 0;
 
   if (isDefault) {
-    db.prepare('UPDATE handwriting_profiles SET is_default = 0 WHERE user_id = ?').run(userId);
+    await db.prepare('UPDATE handwriting_profiles SET is_default = 0 WHERE user_id = ?').run(userId);
   }
 
   const name = (input.name ?? (existing ? String(existing.name) : "Raa's Natural Hand")).trim() || 'My Handwriting';
@@ -125,7 +125,7 @@ export function upsertHandwritingProfile(
         })()
       : []);
 
-  const glyphCountRow = db
+  const glyphCountRow = await db
     .prepare('SELECT COUNT(DISTINCT char) as c FROM handwriting_glyphs WHERE user_id = ? AND profile_id = ?')
     .get(userId, id) as { c: number } | undefined;
   const glyphCount = Number(input.glyphCount ?? glyphCountRow?.c ?? (existing ? existing.glyph_count : 0));
@@ -135,7 +135,7 @@ export function upsertHandwritingProfile(
   const version = Number(input.version ?? (existing ? Number(existing.version || 1) + 1 : 1));
 
   if (existing) {
-    db.prepare(`
+    await db.prepare(`
       UPDATE handwriting_profiles
       SET name = ?, language = ?, generation_status = ?, is_default = ?, ink_color = ?,
           slant_deg = ?, letter_spacing = ?, line_scale = ?, paper_style = ?, page_size = ?,
@@ -167,7 +167,7 @@ export function upsertHandwritingProfile(
       userId
     );
   } else {
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO handwriting_profiles (
         id, user_id, name, language, generation_status, is_default, ink_color, slant_deg,
         letter_spacing, line_scale, paper_style, page_size, orientation, margin_mm,
@@ -201,39 +201,39 @@ export function upsertHandwritingProfile(
     );
   }
 
-  return getHandwritingProfiles(userId).find((p) => p.id === id)!;
+  return (await getHandwritingProfiles(userId)).find((p) => p.id === id)!;
 }
 
-export function setDefaultHandwritingProfile(userId: string, profileId: string): HandwritingProfileRecord[] {
-  db.prepare('UPDATE handwriting_profiles SET is_default = 0 WHERE user_id = ?').run(userId);
-  db.prepare('UPDATE handwriting_profiles SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?').run(
+export async function setDefaultHandwritingProfile(userId: string, profileId: string):Promise<HandwritingProfileRecord[]> {
+  await db.prepare('UPDATE handwriting_profiles SET is_default = 0 WHERE user_id = ?').run(userId);
+  await db.prepare('UPDATE handwriting_profiles SET is_default = 1, updated_at = ? WHERE id = ? AND user_id = ?').run(
     new Date().toISOString(),
     profileId,
     userId
   );
-  saveSettings(userId, { defaultHandwritingProfileId: profileId });
-  return getHandwritingProfiles(userId);
+  await saveSettings(userId, { defaultHandwritingProfileId: profileId });
+  return await getHandwritingProfiles(userId);
 }
 
-export function deleteHandwritingProfile(userId: string, profileId: string): void {
-  const existing = getHandwritingProfiles(userId);
+export async function deleteHandwritingProfile(userId: string, profileId: string):Promise<void> {
+  const existing = await getHandwritingProfiles(userId);
   if (existing.length <= 1) {
     throw new Error('At least one handwriting profile must remain.');
   }
-  db.prepare('DELETE FROM handwriting_glyphs WHERE profile_id = ? AND user_id = ?').run(profileId, userId);
-  db.prepare('DELETE FROM handwriting_profiles WHERE id = ? AND user_id = ?').run(profileId, userId);
-  const remaining = getHandwritingProfiles(userId);
+  await db.prepare('DELETE FROM handwriting_glyphs WHERE profile_id = ? AND user_id = ?').run(profileId, userId);
+  await db.prepare('DELETE FROM handwriting_profiles WHERE id = ? AND user_id = ?').run(profileId, userId);
+  const remaining = await getHandwritingProfiles(userId);
   if (remaining.length > 0 && !remaining.some((p) => p.isDefault)) {
-    setDefaultHandwritingProfile(userId, remaining[0].id);
+    await setDefaultHandwritingProfile(userId, remaining[0].id);
   }
 }
 
-export function getHandwritingGlyphs(userId: string, profileId?: string): HandwritingGlyphDB[] {
+export async function getHandwritingGlyphs(userId: string, profileId?: string):Promise<HandwritingGlyphDB[]> {
   const rows = profileId
-    ? (db
+    ? (await db
         .prepare('SELECT * FROM handwriting_glyphs WHERE user_id = ? AND profile_id = ? ORDER BY char ASC')
         .all(userId, profileId) as Array<Record<string, unknown>>)
-    : (db
+    : (await db
         .prepare('SELECT * FROM handwriting_glyphs WHERE user_id = ? ORDER BY updated_at ASC')
         .all(userId) as Array<Record<string, unknown>>);
 
@@ -249,7 +249,7 @@ export function getHandwritingGlyphs(userId: string, profileId?: string): Handwr
   }));
 }
 
-export function upsertHandwritingGlyphs(
+export async function upsertHandwritingGlyphs(
   userId: string,
   profileId: string,
   glyphs: Array<{
@@ -258,8 +258,8 @@ export function upsertHandwritingGlyphs(
     aspect?: number;
     source?: 'draw' | 'photo';
   }>
-): { saved: number; uniqueChars: number } {
-  const profile = db
+): Promise<{ saved: number; uniqueChars: number }> {
+  const profile = await db
     .prepare('SELECT id FROM handwriting_profiles WHERE id = ? AND user_id = ?')
     .get(profileId, userId) as { id: string } | undefined;
   if (!profile) {
@@ -278,49 +278,49 @@ export function upsertHandwritingGlyphs(
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  db.exec('BEGIN TRANSACTION');
+  await db.exec('BEGIN TRANSACTION');
   try {
     for (const g of glyphs) {
       if (!g.char || !g.dataUrl) continue;
       const src: 'draw' | 'photo' = g.source === 'photo' ? 'photo' : 'draw';
-      const existing = findExisting.get(userId, profileId, g.char) as { id: string } | undefined;
+      const existing = await findExisting.get(userId, profileId, g.char) as { id: string } | undefined;
       if (existing) {
-        updateStmt.run(g.dataUrl, Number(g.aspect ?? 0.72), src, now, existing.id);
+        await updateStmt.run(g.dataUrl, Number(g.aspect ?? 0.72), src, now, existing.id);
       } else {
-        insertStmt.run(uid('hwg'), userId, profileId, g.char, g.dataUrl, Number(g.aspect ?? 0.72), src, now);
+        await insertStmt.run(uid('hwg'), userId, profileId, g.char, g.dataUrl, Number(g.aspect ?? 0.72), src, now);
       }
     }
 
     const cnt = (
-      db
+      await db
         .prepare('SELECT COUNT(DISTINCT char) as c FROM handwriting_glyphs WHERE user_id = ? AND profile_id = ?')
         .get(userId, profileId) as { c: number }
     ).c;
 
-    db.prepare(
+    await db.prepare(
       "UPDATE handwriting_profiles SET glyph_count = ?, generation_status = CASE WHEN ? > 0 THEN 'hybrid_active' ELSE generation_status END, updated_at = ? WHERE id = ? AND user_id = ?"
     ).run(cnt, cnt, now, profileId, userId);
 
-    db.exec('COMMIT');
+    await db.exec('COMMIT');
     return { saved: glyphs.length, uniqueChars: cnt };
   } catch (err) {
-    db.exec('ROLLBACK');
+    await db.exec('ROLLBACK');
     throw err;
   }
 }
 
-export function deleteHandwritingGlyph(userId: string, glyphId: string): void {
-  const row = db
+export async function deleteHandwritingGlyph(userId: string, glyphId: string):Promise<void> {
+  const row = await db
     .prepare('SELECT profile_id FROM handwriting_glyphs WHERE id = ? AND user_id = ?')
     .get(glyphId, userId) as { profile_id: string } | undefined;
-  db.prepare('DELETE FROM handwriting_glyphs WHERE id = ? AND user_id = ?').run(glyphId, userId);
+  await db.prepare('DELETE FROM handwriting_glyphs WHERE id = ? AND user_id = ?').run(glyphId, userId);
   if (row) {
     const cnt = (
-      db
+      await db
         .prepare('SELECT COUNT(DISTINCT char) as c FROM handwriting_glyphs WHERE user_id = ? AND profile_id = ?')
         .get(userId, row.profile_id) as { c: number }
     ).c;
-    db.prepare('UPDATE handwriting_profiles SET glyph_count = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+    await db.prepare('UPDATE handwriting_profiles SET glyph_count = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
       cnt,
       new Date().toISOString(),
       row.profile_id,
@@ -329,15 +329,15 @@ export function deleteHandwritingGlyph(userId: string, glyphId: string): void {
   }
 }
 
-export function clearHandwritingGlyphsForProfile(userId: string, profileId: string): void {
-  db.prepare('DELETE FROM handwriting_glyphs WHERE profile_id = ? AND user_id = ?').run(profileId, userId);
-  db.prepare(
+export async function clearHandwritingGlyphsForProfile(userId: string, profileId: string):Promise<void> {
+  await db.prepare('DELETE FROM handwriting_glyphs WHERE profile_id = ? AND user_id = ?').run(profileId, userId);
+  await db.prepare(
     "UPDATE handwriting_profiles SET glyph_count = 0, generation_status = 'draft', updated_at = ? WHERE id = ? AND user_id = ?"
   ).run(new Date().toISOString(), profileId, userId);
 }
 
-export function getAiMemories(userId: string): AiMemoryItem[] {
-  const rows = db
+export async function getAiMemories(userId: string):Promise<AiMemoryItem[]> {
+  const rows = await db
     .prepare('SELECT * FROM ai_memories WHERE user_id = ? ORDER BY created_at DESC')
     .all(userId) as Array<Record<string, unknown>>;
   return rows.map((m) => ({
@@ -349,14 +349,14 @@ export function getAiMemories(userId: string): AiMemoryItem[] {
   }));
 }
 
-export function addAiMemory(userId: string, content: string, category = 'Personal'): AiMemoryItem {
+export async function addAiMemory(userId: string, content: string, category = 'Personal'):Promise<AiMemoryItem> {
   const clean = content.trim();
   if (!clean) {
     throw new Error('Memory text cannot be empty.');
   }
   const id = uid('mem');
   const now = new Date().toISOString();
-  db.prepare('INSERT INTO ai_memories (id, user_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)').run(
+  await db.prepare('INSERT INTO ai_memories (id, user_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)').run(
     id,
     userId,
     clean,
@@ -366,12 +366,12 @@ export function addAiMemory(userId: string, content: string, category = 'Persona
   return { id, userId, content: clean, category: category.trim() || 'Personal', createdAt: now };
 }
 
-export function deleteAiMemory(userId: string, memoryId: string): void {
-  db.prepare('DELETE FROM ai_memories WHERE id = ? AND user_id = ?').run(memoryId, userId);
+export async function deleteAiMemory(userId: string, memoryId: string):Promise<void> {
+  await db.prepare('DELETE FROM ai_memories WHERE id = ? AND user_id = ?').run(memoryId, userId);
 }
 
-export function getExportHistory(userId: string): ExportHistoryItem[] {
-  const rows = db
+export async function getExportHistory(userId: string):Promise<ExportHistoryItem[]> {
+  const rows = await db
     .prepare('SELECT * FROM export_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 40')
     .all(userId) as Array<Record<string, unknown>>;
   return rows.map((e) => ({
@@ -385,7 +385,7 @@ export function getExportHistory(userId: string): ExportHistoryItem[] {
   }));
 }
 
-export function logExportHistory(
+export async function logExportHistory(
   userId: string,
   input: {
     exportType: string;
@@ -393,10 +393,10 @@ export function logExportHistory(
     format: ExportHistoryItem['format'];
     entryCount?: number;
   }
-): ExportHistoryItem {
+):Promise<ExportHistoryItem> {
   const id = uid('exp');
   const now = new Date().toISOString();
-  db.prepare(
+  await db.prepare(
     'INSERT INTO export_history (id, user_id, export_type, filename, format, entry_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(
     id,
@@ -418,51 +418,51 @@ export function logExportHistory(
   };
 }
 
-export function exportFullUserBackup(userId: string) {
+export async function exportFullUserBackup(userId: string) {
   return {
     version: 'mydayos-backup-v2',
     exportedAt: new Date().toISOString(),
-    settings: getSettings(userId),
-    routines: getRoutines(userId),
-    routineOccurrences: getAllRoutineOccurrences(userId),
-    tasks: getTasks(userId),
-    calendarEvents: getCalendarEvents(userId),
-    goals: getGoals(userId),
-    habits: getHabits(userId),
-    studySubjects: getStudySubjects(userId),
-    studySessions: getStudySessions(userId),
-    workProjects: getWorkProjects(userId),
-    workSessions: getWorkSessions(userId),
-    focusSessions: getFocusSessions(userId),
-    notes: getNotes(userId),
-    journalEntries: getJournalEntries(userId),
-    diaryLogs: getDiaryLogs(userId),
-    alarms: getAlarms(userId),
-    waterEntries: getWaterEntries(userId),
-    trackerEntries: getTrackerEntries(userId),
-    customTrackers: getCustomTrackers(userId),
-    notifications: getNotifications(userId),
-    handwritingProfiles: getHandwritingProfiles(userId),
-    handwritingGlyphs: getHandwritingGlyphs(userId),
-    aiMemories: getAiMemories(userId),
-    exportHistory: getExportHistory(userId),
+    settings: await getSettings(userId),
+    routines: await getRoutines(userId),
+    routineOccurrences: await getAllRoutineOccurrences(userId),
+    tasks: await getTasks(userId),
+    calendarEvents: await getCalendarEvents(userId),
+    goals: await getGoals(userId),
+    habits: await getHabits(userId),
+    studySubjects: await getStudySubjects(userId),
+    studySessions: await getStudySessions(userId),
+    workProjects: await getWorkProjects(userId),
+    workSessions: await getWorkSessions(userId),
+    focusSessions: await getFocusSessions(userId),
+    notes: await getNotes(userId),
+    journalEntries: await getJournalEntries(userId),
+    diaryLogs: await getDiaryLogs(userId),
+    alarms: await getAlarms(userId),
+    waterEntries: await getWaterEntries(userId),
+    trackerEntries: await getTrackerEntries(userId),
+    customTrackers: await getCustomTrackers(userId),
+    notifications: await getNotifications(userId),
+    handwritingProfiles: await getHandwritingProfiles(userId),
+    handwritingGlyphs: await getHandwritingGlyphs(userId),
+    aiMemories: await getAiMemories(userId),
+    exportHistory: await getExportHistory(userId),
   };
 }
 
-export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
+export async function restoreFullUserBackup(userId: string, rawPayload: unknown) {
   const check = validateBackupPayloadStructure(rawPayload);
   if (!check.valid) {
     throw new Error(check.reason || 'Invalid backup JSON.');
   }
   const payload = rawPayload as Record<string, unknown>;
 
-  const safetySnapshot = createSqliteBackupSnapshot();
+  const safetySnapshot = await createSqliteBackupSnapshot();
   const now = new Date().toISOString();
 
-  db.exec('BEGIN TRANSACTION');
+  await db.exec('BEGIN TRANSACTION');
   try {
-    db.prepare('DELETE FROM subtasks WHERE task_id IN (SELECT id FROM tasks WHERE user_id = ?)').run(userId);
-    db.prepare('DELETE FROM milestones WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ?)').run(userId);
+    await db.prepare('DELETE FROM subtasks WHERE task_id IN (SELECT id FROM tasks WHERE user_id = ?)').run(userId);
+    await db.prepare('DELETE FROM milestones WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ?)').run(userId);
     const simpleTables = [
       'routine_occurrences',
       'routines',
@@ -491,11 +491,11 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
       'export_history',
     ];
     for (const tbl of simpleTables) {
-      db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?`).run(userId);
+      await db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?`).run(userId);
     }
 
     if (payload.settings && typeof payload.settings === 'object') {
-      saveSettings(userId, payload.settings as Partial<AppSettings>);
+      await saveSettings(userId, payload.settings as Partial<AppSettings>);
     }
 
     const arr = (key: string, fallbackKey?: string): Array<Record<string, unknown>> =>
@@ -861,7 +861,7 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
       'INSERT INTO tracker_entries (id, user_id, tracker_key, date, time, value_number, unit, label, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     for (const te of arr('trackerEntries')) {
-      insTrk.run(
+      await insTrk.run(
         String(te.id || uid('trk')),
         userId,
         String(te.trackerKey || 'mood'),
@@ -879,7 +879,7 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
       'INSERT INTO custom_trackers (id, user_id, name, unit, daily_target, icon, color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     for (const ct of arr('customTrackers')) {
-      insCustomTrk.run(
+      await insCustomTrk.run(
         String(ct.id || uid('ctk')),
         userId,
         String(ct.name || 'Tracker'),
@@ -900,7 +900,7 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const hp of arr('handwritingProfiles')) {
-      insHwProf.run(
+      await insHwProf.run(
         String(hp.id || uid('hwp')),
         userId,
         String(hp.name || 'My Handwriting'),
@@ -932,7 +932,7 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const hg of arr('handwritingGlyphs')) {
-      insHwGlyph.run(
+      await insHwGlyph.run(
         String(hg.id || uid('hwg')),
         userId,
         String(hg.profileId || ''),
@@ -946,7 +946,7 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
 
     const insMem = db.prepare('INSERT INTO ai_memories (id, user_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)');
     for (const m of arr('aiMemories')) {
-      insMem.run(
+      await insMem.run(
         String(m.id || uid('mem')),
         userId,
         String(m.content || m.fact || ''),
@@ -956,27 +956,27 @@ export function restoreFullUserBackup(userId: string, rawPayload: unknown) {
     }
 
     const profCount = (
-      db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
+      await db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
     ).c;
     if (profCount === 0) {
-      upsertHandwritingProfile(userId, { name: "Raa's Natural Hand", isDefault: true });
+      await upsertHandwritingProfile(userId, { name: "Raa's Natural Hand", isDefault: true });
     }
 
-    db.exec('COMMIT');
-    logActivity(userId, 'restore', 'backup', userId, 'Restored JSON backup');
+    await db.exec('COMMIT');
+    await logActivity(userId, 'restore', 'backup', userId, 'Restored JSON backup');
     return { ok: true, safetySnapshot };
   } catch (err) {
-    db.exec('ROLLBACK');
+    await db.exec('ROLLBACK');
     throw err;
   }
 }
 
-export function resetUserWorkspace(userId: string) {
-  const safetySnapshot = createSqliteBackupSnapshot();
-  db.exec('BEGIN TRANSACTION');
+export async function resetUserWorkspace(userId: string) {
+  const safetySnapshot = await createSqliteBackupSnapshot();
+  await db.exec('BEGIN TRANSACTION');
   try {
-    db.prepare('DELETE FROM subtasks WHERE task_id IN (SELECT id FROM tasks WHERE user_id = ?)').run(userId);
-    db.prepare('DELETE FROM milestones WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ?)').run(userId);
+    await db.prepare('DELETE FROM subtasks WHERE task_id IN (SELECT id FROM tasks WHERE user_id = ?)').run(userId);
+    await db.prepare('DELETE FROM milestones WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ?)').run(userId);
     const tables = [
       'routine_occurrences',
       'routines',
@@ -1008,17 +1008,17 @@ export function resetUserWorkspace(userId: string) {
     ];
     for (const tbl of tables) {
       if (tbl === 'ai_messages') {
-        db.prepare('DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE user_id = ?)').run(userId);
+        await db.prepare('DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE user_id = ?)').run(userId);
       } else {
-        db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM ${tbl} WHERE user_id = ?`).run(userId);
       }
     }
-    upsertHandwritingProfile(userId, { name: "Raa's Natural Hand", isDefault: true });
-    db.exec('COMMIT');
-    logActivity(userId, 'reset', 'workspace', userId, 'Workspace reset with pre-reset SQLite snapshot');
+    await upsertHandwritingProfile(userId, { name: "Raa's Natural Hand", isDefault: true });
+    await db.exec('COMMIT');
+    await logActivity(userId, 'reset', 'workspace', userId, 'Workspace reset with pre-reset SQLite snapshot');
     return { ok: true, safetySnapshot };
   } catch (err) {
-    db.exec('ROLLBACK');
+    await db.exec('ROLLBACK');
     throw err;
   }
 }

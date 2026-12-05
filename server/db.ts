@@ -1,7 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { db, DATA_DIR, DB_PATH, isTursoMode } from './sqliteAdapter';
+export { db };
 import type {
   AiConversation,
   AiMessage,
@@ -30,17 +31,6 @@ import type {
 } from '../src/types';
 import { addDays, doesRoutineOccurOnDate, getTodayInTimezone } from '../src/utils/dateLogic';
 import { computeDailyProductivityScore } from '../src/utils/analyticsLogic';
-
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'mydayos.sqlite');
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
-
-export const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -97,8 +87,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
-export function initDatabase() {
-  db.exec(`
+let initDatabasePromise: Promise<void> | null = null;
+
+export function initDatabase(): Promise<void> {
+  if (!initDatabasePromise) {
+    initDatabasePromise = runInitDatabase().catch((err) => {
+      initDatabasePromise = null;
+      throw err;
+    });
+  }
+  return initDatabasePromise;
+}
+
+async function runInitDatabase() {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -572,28 +574,28 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_doc_verifications_user ON document_verifications(user_id, created_at);
   `);
 
-  const ensureColumn = (table: string, column: string, definition: string) => {
-    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  const ensureColumn = async (table: string, column: string, definition: string) => {
+    const cols = await db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === column)) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
   };
 
-  ensureColumn('notes', 'archived', 'INTEGER NOT NULL DEFAULT 0');
-  ensureColumn('journal_entries', 'title', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('journal_entries', 'entry_type', "TEXT NOT NULL DEFAULT 'text'");
-  ensureColumn('journal_entries', 'original_transcript', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('journal_entries', 'edited_text', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('journal_entries', 'handwriting_profile_id', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('journal_entries', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
-  ensureColumn('journal_entries', 'archived', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('notes', 'archived', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('journal_entries', 'title', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('journal_entries', 'entry_type', "TEXT NOT NULL DEFAULT 'text'");
+  await ensureColumn('journal_entries', 'original_transcript', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('journal_entries', 'edited_text', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('journal_entries', 'handwriting_profile_id', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('journal_entries', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn('journal_entries', 'archived', 'INTEGER NOT NULL DEFAULT 0');
 
-  ensureDefaultUserAndSeed();
-  ensureStarterAlarmsAndDiary();
-  ensureStarterTrackers();
-  ensureDefaultHandwritingProfile();
+  await ensureDefaultUserAndSeed();
+  await ensureStarterAlarmsAndDiary();
+  await ensureStarterTrackers();
+  await ensureDefaultHandwritingProfile();
   try {
-    db.prepare("UPDATE users SET name = 'Raa' WHERE id = 'u_default' OR email = 'vadhel.madhu@gmail.com'").run();
+    await db.prepare("UPDATE users SET name = 'Raa' WHERE id = 'u_default' OR email = 'vadhel.madhu@gmail.com'").run();
   } catch {}
 }
 
@@ -616,14 +618,14 @@ export function verifyPassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, hashBuf);
 }
 
-export function logActivity(userId: string, action: string, entityType: string, entityId: string, detail = '') {
-  db.prepare(
+export async function logActivity(userId: string, action: string, entityType: string, entityId: string, detail = '') {
+  await db.prepare(
     'INSERT INTO activity_logs (id, user_id, action, entity_type, entity_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(uid('log'), userId, action, entityType, entityId, detail, new Date().toISOString());
 }
 
-function ensureDefaultUserAndSeed() {
-  const countRow = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
+async function ensureDefaultUserAndSeed() {
+  const countRow = await db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
   if (countRow.cnt > 0) return;
 
   const nowIso = new Date().toISOString();
@@ -634,11 +636,11 @@ function ensureDefaultUserAndSeed() {
   const nextWeek = addDays(today, 6);
   const userId = 'u_default';
 
-  db.prepare(
+  await db.prepare(
     'INSERT INTO users (id, name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(userId, 'Madhu', 'vadhel.madhu@gmail.com', hashPassword('mydayos2026'), 'owner', nowIso);
 
-  db.prepare('INSERT INTO settings (user_id, json_data, updated_at) VALUES (?, ?, ?)').run(
+  await db.prepare('INSERT INTO settings (user_id, json_data, updated_at) VALUES (?, ?, ?)').run(
     userId,
     JSON.stringify(DEFAULT_SETTINGS),
     nowIso
@@ -654,30 +656,30 @@ function ensureDefaultUserAndSeed() {
     INSERT INTO routines (id, user_id, title, description, start_time, end_time, date, category, priority, recurrence, selected_days, reminder_minutes, notes, sort_order, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertRoutine.run(r1, userId, 'Morning Sunlight & Hydration', '15 min fresh air walk, 500ml water, light stretching', '06:30', '07:00', twoDaysAgo, 'Health', 'High', 'daily', '[]', 10, 'Start the day energized without checking phone first.', 1, nowIso, nowIso);
-  insertRoutine.run(r2, userId, 'Deep Study Block', 'Focused conceptual learning and chapter notes', '08:30', '10:00', twoDaysAgo, 'Study', 'High', 'daily', '[]', 15, 'Keep phone in Focus Mode.', 2, nowIso, nowIso);
-  insertRoutine.run(r3, userId, 'Core Work Sprint', 'Execute highest-leverage daily deliverables', '11:00', '13:00', twoDaysAgo, 'Work', 'Urgent', 'daily', '[]', 10, 'Review deliverables before lunch.', 3, nowIso, nowIso);
-  insertRoutine.run(r4, userId, 'Evening Mobility & Walk', '30 min outdoor walk to reset energy', '17:45', '18:30', twoDaysAgo, 'Exercise', 'Medium', 'daily', '[]', 10, '', 4, nowIso, nowIso);
-  insertRoutine.run(r5, userId, 'Night Review & Tomorrow Plan', 'Reflect on wins and prepare tomorrow schedule', '21:30', '22:00', twoDaysAgo, 'Personal', 'High', 'daily', '[]', 15, 'Write 3 wins in Daily Journal.', 5, nowIso, nowIso);
+  await insertRoutine.run(r1, userId, 'Morning Sunlight & Hydration', '15 min fresh air walk, 500ml water, light stretching', '06:30', '07:00', twoDaysAgo, 'Health', 'High', 'daily', '[]', 10, 'Start the day energized without checking phone first.', 1, nowIso, nowIso);
+  await insertRoutine.run(r2, userId, 'Deep Study Block', 'Focused conceptual learning and chapter notes', '08:30', '10:00', twoDaysAgo, 'Study', 'High', 'daily', '[]', 15, 'Keep phone in Focus Mode.', 2, nowIso, nowIso);
+  await insertRoutine.run(r3, userId, 'Core Work Sprint', 'Execute highest-leverage daily deliverables', '11:00', '13:00', twoDaysAgo, 'Work', 'Urgent', 'daily', '[]', 10, 'Review deliverables before lunch.', 3, nowIso, nowIso);
+  await insertRoutine.run(r4, userId, 'Evening Mobility & Walk', '30 min outdoor walk to reset energy', '17:45', '18:30', twoDaysAgo, 'Exercise', 'Medium', 'daily', '[]', 10, '', 4, nowIso, nowIso);
+  await insertRoutine.run(r5, userId, 'Night Review & Tomorrow Plan', 'Reflect on wins and prepare tomorrow schedule', '21:30', '22:00', twoDaysAgo, 'Personal', 'High', 'daily', '[]', 15, 'Write 3 wins in Daily Journal.', 5, nowIso, nowIso);
 
   // Yesterday's preserved routine occurrences (proves date-specific history!)
   const insertOcc = db.prepare(`
     INSERT INTO routine_occurrences (id, user_id, routine_id, date, status, completed_at, skipped_reason, notes, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertOcc.run(uid('occ'), userId, r1, yesterday, 'completed', `${yesterday}T07:02:00.000Z`, null, 'Felt refreshed', nowIso);
-  insertOcc.run(uid('occ'), userId, r2, yesterday, 'completed', `${yesterday}T10:05:00.000Z`, null, 'Finished 2 chapters', nowIso);
-  insertOcc.run(uid('occ'), userId, r3, yesterday, 'completed', `${yesterday}T13:00:00.000Z`, null, '', nowIso);
-  insertOcc.run(uid('occ'), userId, r4, yesterday, 'skipped', null, 'Heavy evening rain outside', 'Rescheduled stretching indoors', nowIso);
-  insertOcc.run(uid('occ'), userId, r5, yesterday, 'completed', `${yesterday}T22:00:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r1, yesterday, 'completed', `${yesterday}T07:02:00.000Z`, null, 'Felt refreshed', nowIso);
+  await insertOcc.run(uid('occ'), userId, r2, yesterday, 'completed', `${yesterday}T10:05:00.000Z`, null, 'Finished 2 chapters', nowIso);
+  await insertOcc.run(uid('occ'), userId, r3, yesterday, 'completed', `${yesterday}T13:00:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r4, yesterday, 'skipped', null, 'Heavy evening rain outside', 'Rescheduled stretching indoors', nowIso);
+  await insertOcc.run(uid('occ'), userId, r5, yesterday, 'completed', `${yesterday}T22:00:00.000Z`, null, '', nowIso);
 
   // Two days ago occurrences
-  insertOcc.run(uid('occ'), userId, r1, twoDaysAgo, 'completed', `${twoDaysAgo}T07:00:00.000Z`, null, '', nowIso);
-  insertOcc.run(uid('occ'), userId, r2, twoDaysAgo, 'completed', `${twoDaysAgo}T10:00:00.000Z`, null, '', nowIso);
-  insertOcc.run(uid('occ'), userId, r3, twoDaysAgo, 'completed', `${twoDaysAgo}T13:00:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r1, twoDaysAgo, 'completed', `${twoDaysAgo}T07:00:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r2, twoDaysAgo, 'completed', `${twoDaysAgo}T10:00:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r3, twoDaysAgo, 'completed', `${twoDaysAgo}T13:00:00.000Z`, null, '', nowIso);
 
   // Today's initial routine occurrence (first one completed)
-  insertOcc.run(uid('occ'), userId, r1, today, 'completed', `${today}T07:05:00.000Z`, null, '', nowIso);
+  await insertOcc.run(uid('occ'), userId, r1, today, 'completed', `${today}T07:05:00.000Z`, null, '', nowIso);
 
   // Tasks across yesterday (completed + overdue), today, tomorrow
   const t1 = uid('tsk');
@@ -689,118 +691,118 @@ function ensureDefaultUserAndSeed() {
     INSERT INTO tasks (id, user_id, title, description, due_date, due_time, category, priority, status, recurrence, reminder_minutes, notes, completed_at, skipped_reason, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertTask.run(t1, userId, 'Finalize Weekly Study Roadmap', 'Break down chapters and revision slots for the next 7 days', today, '10:30', 'Study', 'High', 'In Progress', 'none', 15, 'Prioritize weak topics first', null, null, nowIso, nowIso);
-  insertTask.run(t2, userId, 'Prepare Project Architecture Brief', 'Draft clean milestones and timeline', today, '14:30', 'Work', 'Urgent', 'Not Started', 'none', 30, '', null, null, nowIso, nowIso);
-  insertTask.run(t3, userId, 'Evening Grocery & Family Check-in', 'Pick up fresh fruits and call parents', today, '19:00', 'Family', 'Medium', 'Not Started', 'none', 15, '', null, null, nowIso, nowIso);
-  insertTask.run(t4, userId, 'System Architecture Notes Review', 'Completed yesterday evening review', yesterday, '16:00', 'Learning', 'High', 'Completed', 'none', 15, 'All key diagrams summarized', `${yesterday}T16:40:00.000Z`, null, nowIso, nowIso);
-  insertTask.run(t5, userId, 'Organize Digital Workspace Folders', 'Archive old invoices and backup receipts', yesterday, '18:00', 'Personal', 'Medium', 'Not Started', 'none', 0, 'Carried forward to Recovery Center', null, null, nowIso, nowIso);
+  await insertTask.run(t1, userId, 'Finalize Weekly Study Roadmap', 'Break down chapters and revision slots for the next 7 days', today, '10:30', 'Study', 'High', 'In Progress', 'none', 15, 'Prioritize weak topics first', null, null, nowIso, nowIso);
+  await insertTask.run(t2, userId, 'Prepare Project Architecture Brief', 'Draft clean milestones and timeline', today, '14:30', 'Work', 'Urgent', 'Not Started', 'none', 30, '', null, null, nowIso, nowIso);
+  await insertTask.run(t3, userId, 'Evening Grocery & Family Check-in', 'Pick up fresh fruits and call parents', today, '19:00', 'Family', 'Medium', 'Not Started', 'none', 15, '', null, null, nowIso, nowIso);
+  await insertTask.run(t4, userId, 'System Architecture Notes Review', 'Completed yesterday evening review', yesterday, '16:00', 'Learning', 'High', 'Completed', 'none', 15, 'All key diagrams summarized', `${yesterday}T16:40:00.000Z`, null, nowIso, nowIso);
+  await insertTask.run(t5, userId, 'Organize Digital Workspace Folders', 'Archive old invoices and backup receipts', yesterday, '18:00', 'Personal', 'Medium', 'Not Started', 'none', 0, 'Carried forward to Recovery Center', null, null, nowIso, nowIso);
 
-  db.prepare('INSERT INTO subtasks (id, task_id, title, completed) VALUES (?, ?, ?, ?)').run(uid('sub'), t1, 'Audit pending chapters', 1);
-  db.prepare('INSERT INTO subtasks (id, task_id, title, completed) VALUES (?, ?, ?, ?)').run(uid('sub'), t1, 'Assign revision dates', 0);
+  await db.prepare('INSERT INTO subtasks (id, task_id, title, completed) VALUES (?, ?, ?, ?)').run(uid('sub'), t1, 'Audit pending chapters', 1);
+  await db.prepare('INSERT INTO subtasks (id, task_id, title, completed) VALUES (?, ?, ?, ?)').run(uid('sub'), t1, 'Assign revision dates', 0);
 
   // Calendar events
   const insertEvent = db.prepare(`
     INSERT INTO calendar_events (id, user_id, title, description, date, start_time, end_time, category, color, location, recurrence, notes, source, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertEvent.run(uid('evt'), userId, 'Weekly Planning & Alignment', 'Review goals, study hours, and upcoming milestones', today, '16:00', '16:45', 'Personal', '#6b9cff', 'Home Desk', 'weekly', '', 'local', nowIso, nowIso);
-  insertEvent.run(uid('evt'), userId, 'Skill Lab Practice Session', 'Hands-on coding & problem solving', tomorrow, '10:00', '11:30', 'Study', '#a78bfa', 'Workspace', 'none', '', 'local', nowIso, nowIso);
-  insertEvent.run(uid('evt'), userId, 'Project Milestone Check-in', 'Evaluate sprint deliverables', addDays(today, 3), '15:00', '16:00', 'Work', '#38bdf8', 'Online', 'none', '', 'local', nowIso, nowIso);
+  await insertEvent.run(uid('evt'), userId, 'Weekly Planning & Alignment', 'Review goals, study hours, and upcoming milestones', today, '16:00', '16:45', 'Personal', '#6b9cff', 'Home Desk', 'weekly', '', 'local', nowIso, nowIso);
+  await insertEvent.run(uid('evt'), userId, 'Skill Lab Practice Session', 'Hands-on coding & problem solving', tomorrow, '10:00', '11:30', 'Study', '#a78bfa', 'Workspace', 'none', '', 'local', nowIso, nowIso);
+  await insertEvent.run(uid('evt'), userId, 'Project Milestone Check-in', 'Evaluate sprint deliverables', addDays(today, 3), '15:00', '16:00', 'Work', '#38bdf8', 'Online', 'none', '', 'local', nowIso, nowIso);
 
   // Goals & Milestones
   const g1 = uid('gol');
   const g2 = uid('gol');
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO goals (id, user_id, title, description, category, start_date, target_date, progress, status, priority, notes, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(g1, userId, 'Complete Full-Stack Mastery Track', 'Consistent 90-minute daily deep study with weekly mini-projects', 'Study', addDays(today, -14), addDays(today, 30), 62, 'Active', 'High', 'Stay consistent 6 days a week.', nowIso, nowIso);
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO goals (id, user_id, title, description, category, start_date, target_date, progress, status, priority, notes, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(g2, userId, '30-Day Morning Energy & Fitness Consistency', 'Morning sunlight, 30m walk, and hydration', 'Health', addDays(today, -10), addDays(today, 20), 45, 'Active', 'Medium', '', nowIso, nowIso);
 
-  db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Core Fundamentals & Data Structures', 1, addDays(today, -3));
-  db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Database & API Architecture', 1, today);
-  db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Capstone Production Deployment', 0, nextWeek);
+  await db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Core Fundamentals & Data Structures', 1, addDays(today, -3));
+  await db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Database & API Architecture', 1, today);
+  await db.prepare('INSERT INTO milestones (id, goal_id, title, completed, target_date) VALUES (?, ?, ?, ?, ?)').run(uid('mls'), g1, 'Capstone Production Deployment', 0, nextWeek);
 
   // Habits & Entries
   const h1 = uid('hab');
   const h2 = uid('hab');
   const h3 = uid('hab');
-  db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h1, userId, '2.5L Hydration', 'Health', 7, 'Track bottle refills', nowIso, nowIso);
-  db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h2, userId, 'Zero-Distraction Focus (60m+)', 'Work', 6, '', nowIso, nowIso);
-  db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h3, userId, 'Evening Reading (20 mins)', 'Learning', 5, '', nowIso, nowIso);
+  await db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h1, userId, '2.5L Hydration', 'Health', 7, 'Track bottle refills', nowIso, nowIso);
+  await db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h2, userId, 'Zero-Distraction Focus (60m+)', 'Work', 6, '', nowIso, nowIso);
+  await db.prepare('INSERT INTO habits (id, user_id, title, category, weekly_target, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(h3, userId, 'Evening Reading (20 mins)', 'Learning', 5, '', nowIso, nowIso);
 
   const insertHabEntry = db.prepare('INSERT INTO habit_entries (id, user_id, habit_id, date, completed, notes) VALUES (?, ?, ?, ?, ?, ?)');
-  insertHabEntry.run(uid('hbe'), userId, h1, twoDaysAgo, 1, '');
-  insertHabEntry.run(uid('hbe'), userId, h1, yesterday, 1, '');
-  insertHabEntry.run(uid('hbe'), userId, h1, today, 1, '');
-  insertHabEntry.run(uid('hbe'), userId, h2, twoDaysAgo, 1, '');
-  insertHabEntry.run(uid('hbe'), userId, h2, yesterday, 1, '');
-  insertHabEntry.run(uid('hbe'), userId, h3, yesterday, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h1, twoDaysAgo, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h1, yesterday, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h1, today, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h2, twoDaysAgo, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h2, yesterday, 1, '');
+  await insertHabEntry.run(uid('hbe'), userId, h3, yesterday, 1, '');
 
   // Study Subjects & Sessions
   const s1 = uid('sub');
   const s2 = uid('sub');
-  db.prepare('INSERT INTO study_subjects (id, user_id, name, chapters_total, chapters_completed, next_revision_date, target_hours, notes, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s1, userId, 'System Design & Architecture', 12, 7, tomorrow, 30, 'Focus on distributed caching & storage', '#6b9cff', nowIso, nowIso);
-  db.prepare('INSERT INTO study_subjects (id, user_id, name, chapters_total, chapters_completed, next_revision_date, target_hours, notes, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s2, userId, 'Applied AI & Prompt Engineering', 8, 5, addDays(today, 2), 20, 'Practice tool-use patterns', '#a78bfa', nowIso, nowIso);
+  await db.prepare('INSERT INTO study_subjects (id, user_id, name, chapters_total, chapters_completed, next_revision_date, target_hours, notes, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s1, userId, 'System Design & Architecture', 12, 7, tomorrow, 30, 'Focus on distributed caching & storage', '#6b9cff', nowIso, nowIso);
+  await db.prepare('INSERT INTO study_subjects (id, user_id, name, chapters_total, chapters_completed, next_revision_date, target_hours, notes, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s2, userId, 'Applied AI & Prompt Engineering', 8, 5, addDays(today, 2), 20, 'Practice tool-use patterns', '#a78bfa', nowIso, nowIso);
 
-  db.prepare('INSERT INTO study_sessions (id, user_id, subject_id, date, duration_minutes, topic, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('sts'), userId, s1, yesterday, 75, 'Database Indexing & WAL', 'Great clarity', nowIso);
-  db.prepare('INSERT INTO study_sessions (id, user_id, subject_id, date, duration_minutes, topic, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('sts'), userId, s2, twoDaysAgo, 60, 'Multimodal Reasoning', '', nowIso);
+  await db.prepare('INSERT INTO study_sessions (id, user_id, subject_id, date, duration_minutes, topic, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('sts'), userId, s1, yesterday, 75, 'Database Indexing & WAL', 'Great clarity', nowIso);
+  await db.prepare('INSERT INTO study_sessions (id, user_id, subject_id, date, duration_minutes, topic, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('sts'), userId, s2, twoDaysAgo, 60, 'Multimodal Reasoning', '', nowIso);
 
   // Work Projects & Sessions
   const w1 = uid('wrk');
-  db.prepare('INSERT INTO work_projects (id, user_id, title, client_or_team, deadline, priority, status, progress, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(w1, userId, 'MY DAY OS Personal Productivity Rollout', 'Personal Ops', nextWeek, 'High', 'Active', 68, 'Keep daily progress synced.', nowIso, nowIso);
-  db.prepare('INSERT INTO work_sessions (id, user_id, project_id, date, duration_minutes, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(uid('wks'), userId, w1, yesterday, 110, 'Completed core planning workflow', nowIso);
+  await db.prepare('INSERT INTO work_projects (id, user_id, title, client_or_team, deadline, priority, status, progress, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(w1, userId, 'MY DAY OS Personal Productivity Rollout', 'Personal Ops', nextWeek, 'High', 'Active', 68, 'Keep daily progress synced.', nowIso, nowIso);
+  await db.prepare('INSERT INTO work_sessions (id, user_id, project_id, date, duration_minutes, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(uid('wks'), userId, w1, yesterday, 110, 'Completed core planning workflow', nowIso);
 
   // Focus Sessions
-  db.prepare('INSERT INTO focus_sessions (id, user_id, date, mode, planned_minutes, actual_minutes, linked_type, linked_id, linked_title, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('fcs'), userId, yesterday, 'pomodoro', 50, 50, 'study', s1, 'System Design & Architecture', `${yesterday}T08:30:00.000Z`, `${yesterday}T09:20:00.000Z`);
-  db.prepare('INSERT INTO focus_sessions (id, user_id, date, mode, planned_minutes, actual_minutes, linked_type, linked_id, linked_title, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('fcs'), userId, today, 'pomodoro', 25, 25, 'task', t1, 'Finalize Weekly Study Roadmap', `${today}T08:40:00.000Z`, `${today}T09:05:00.000Z`);
+  await db.prepare('INSERT INTO focus_sessions (id, user_id, date, mode, planned_minutes, actual_minutes, linked_type, linked_id, linked_title, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('fcs'), userId, yesterday, 'pomodoro', 50, 50, 'study', s1, 'System Design & Architecture', `${yesterday}T08:30:00.000Z`, `${yesterday}T09:20:00.000Z`);
+  await db.prepare('INSERT INTO focus_sessions (id, user_id, date, mode, planned_minutes, actual_minutes, linked_type, linked_id, linked_title, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('fcs'), userId, today, 'pomodoro', 25, 25, 'task', t1, 'Finalize Weekly Study Roadmap', `${today}T08:40:00.000Z`, `${today}T09:05:00.000Z`);
 
   // Notes & Daily Journal
-  db.prepare('INSERT INTO notes (id, user_id, title, content, category, tags, pinned, linked_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('not'), userId, 'Weekly Clarity Principles', '1. Protect the first 90 minutes for deep study.\n2. Never skip evening review.\n3. Keep tasks date-bound and realistic.', 'Personal', JSON.stringify(['clarity', 'focus']), 1, today, nowIso, nowIso);
-  db.prepare('INSERT INTO journal_entries (id, user_id, date, mood, reflection, achievements, gratitude, locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('jrn'), userId, yesterday, 'Calm & Productive', 'Maintained morning energy and finished two deep blocks cleanly. Missed outdoor walk due to rain, compensated with light indoor mobility.', 'Completed Database Indexing chapter and Architecture Notes Review.', 'Grateful for peaceful focus time and supportive family.', 1, nowIso, nowIso);
+  await db.prepare('INSERT INTO notes (id, user_id, title, content, category, tags, pinned, linked_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('not'), userId, 'Weekly Clarity Principles', '1. Protect the first 90 minutes for deep study.\n2. Never skip evening review.\n3. Keep tasks date-bound and realistic.', 'Personal', JSON.stringify(['clarity', 'focus']), 1, today, nowIso, nowIso);
+  await db.prepare('INSERT INTO journal_entries (id, user_id, date, mood, reflection, achievements, gratitude, locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(uid('jrn'), userId, yesterday, 'Calm & Productive', 'Maintained morning energy and finished two deep blocks cleanly. Missed outdoor walk due to rain, compensated with light indoor mobility.', 'Completed Database Indexing chapter and Architecture Notes Review.', 'Grateful for peaceful focus time and supportive family.', 1, nowIso, nowIso);
 
   // Notifications
-  db.prepare('INSERT INTO notifications (id, user_id, title, message, type, date, read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('ntf'), userId, 'Overdue Task in Recovery Center', '"Organize Digital Workspace Folders" from yesterday is ready to reschedule or skip with a reason.', 'task', today, 0, nowIso);
-  db.prepare('INSERT INTO notifications (id, user_id, title, message, type, date, read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('ntf'), userId, 'Daily Planning Ready', 'Your schedule and goals for today are loaded in Asia/Kolkata timezone.', 'system', today, 0, nowIso);
+  await db.prepare('INSERT INTO notifications (id, user_id, title, message, type, date, read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('ntf'), userId, 'Overdue Task in Recovery Center', '"Organize Digital Workspace Folders" from yesterday is ready to reschedule or skip with a reason.', 'task', today, 0, nowIso);
+  await db.prepare('INSERT INTO notifications (id, user_id, title, message, type, date, read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid('ntf'), userId, 'Daily Planning Ready', 'Your schedule and goals for today are loaded in Asia/Kolkata timezone.', 'system', today, 0, nowIso);
 }
 
-function ensureStarterAlarmsAndDiary() {
-  const firstUser = db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
+async function ensureStarterAlarmsAndDiary() {
+  const firstUser = await db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
   if (!firstUser) return;
   const userId = firstUser.id;
   const nowIso = new Date().toISOString();
   const today = getTodayInTimezone('Asia/Kolkata');
   const yesterday = addDays(today, -1);
 
-  const alarmCnt = (db.prepare('SELECT COUNT(*) as c FROM alarms WHERE user_id = ?').get(userId) as { c: number }).c;
+  const alarmCnt = (await db.prepare('SELECT COUNT(*) as c FROM alarms WHERE user_id = ?').get(userId) as { c: number }).c;
   if (alarmCnt === 0) {
     const insertAlarm = db.prepare(`
       INSERT INTO alarms (id, user_id, title, reminder_note, alarm_type, time, repeat_mode, selected_days, interval_minutes, start_time, end_time, tone, enabled, snooze_minutes, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insertAlarm.run(uid('alm'), userId, 'Morning Wake-Up Alarm', 'Wake up fresh, stretch for 5 minutes & drink warm water', 'wakeup', '06:15', 'daily', '[]', 60, '06:15', '06:15', 'sunrise', 1, 5, nowIso, nowIso);
-    insertAlarm.run(uid('alm'), userId, 'Drink Water (Hydration)', 'Drink 1 glass (250ml) of water to stay energized & focused', 'water', '08:00', 'interval', '[]', 90, '08:00', '21:00', 'waterdrop', 1, 10, nowIso, nowIso);
-    insertAlarm.run(uid('alm'), userId, 'Deep Study Kickoff', 'Open System Design notes & start 60m Focus Mode', 'routine', '08:30', 'daily', '[]', 60, '08:30', '08:30', 'crystal', 1, 5, nowIso, nowIso);
-    insertAlarm.run(uid('alm'), userId, 'Night Diary & Tomorrow Plan', 'Write what you did today at every hour & plan tomorrow', 'custom', '21:45', 'daily', '[]', 60, '21:45', '21:45', 'crystal', 1, 10, nowIso, nowIso);
+    await insertAlarm.run(uid('alm'), userId, 'Morning Wake-Up Alarm', 'Wake up fresh, stretch for 5 minutes & drink warm water', 'wakeup', '06:15', 'daily', '[]', 60, '06:15', '06:15', 'sunrise', 1, 5, nowIso, nowIso);
+    await insertAlarm.run(uid('alm'), userId, 'Drink Water (Hydration)', 'Drink 1 glass (250ml) of water to stay energized & focused', 'water', '08:00', 'interval', '[]', 90, '08:00', '21:00', 'waterdrop', 1, 10, nowIso, nowIso);
+    await insertAlarm.run(uid('alm'), userId, 'Deep Study Kickoff', 'Open System Design notes & start 60m Focus Mode', 'routine', '08:30', 'daily', '[]', 60, '08:30', '08:30', 'crystal', 1, 5, nowIso, nowIso);
+    await insertAlarm.run(uid('alm'), userId, 'Night Diary & Tomorrow Plan', 'Write what you did today at every hour & plan tomorrow', 'custom', '21:45', 'daily', '[]', 60, '21:45', '21:45', 'crystal', 1, 10, nowIso, nowIso);
   }
 
-  const diaryCnt = (db.prepare('SELECT COUNT(*) as c FROM diary_logs WHERE user_id = ?').get(userId) as { c: number }).c;
+  const diaryCnt = (await db.prepare('SELECT COUNT(*) as c FROM diary_logs WHERE user_id = ?').get(userId) as { c: number }).c;
   if (diaryCnt === 0) {
     const insertDiary = db.prepare(`
       INSERT INTO diary_logs (id, user_id, date, entry_time, title, activity, category, mood, energy, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insertDiary.run(uid('dlg'), userId, yesterday, '06:30', 'Wake Up & Warm Water', 'Woke up on time with Morning Wake-Up alarm, drank 500ml water and got sunlight.', 'Health', 'Energized', 5, nowIso, nowIso);
-    insertDiary.run(uid('dlg'), userId, yesterday, '09:00', 'Deep Study Session', 'Studied Database Indexing & WAL internals cleanly for 75 minutes.', 'Study', 'Focused', 4, nowIso, nowIso);
-    insertDiary.run(uid('dlg'), userId, yesterday, '21:30', 'Evening Wrap-Up', 'Reviewed completed work and noted indoor stretching instead of outdoor walk due to rain.', 'Personal', 'Calm', 4, nowIso, nowIso);
-    insertDiary.run(uid('dlg'), userId, today, '06:35', 'Fresh Morning Start', 'Completed sunlight & hydration routine before checking notifications.', 'Health', 'Energized', 5, nowIso, nowIso);
+    await insertDiary.run(uid('dlg'), userId, yesterday, '06:30', 'Wake Up & Warm Water', 'Woke up on time with Morning Wake-Up alarm, drank 500ml water and got sunlight.', 'Health', 'Energized', 5, nowIso, nowIso);
+    await insertDiary.run(uid('dlg'), userId, yesterday, '09:00', 'Deep Study Session', 'Studied Database Indexing & WAL internals cleanly for 75 minutes.', 'Study', 'Focused', 4, nowIso, nowIso);
+    await insertDiary.run(uid('dlg'), userId, yesterday, '21:30', 'Evening Wrap-Up', 'Reviewed completed work and noted indoor stretching instead of outdoor walk due to rain.', 'Personal', 'Calm', 4, nowIso, nowIso);
+    await insertDiary.run(uid('dlg'), userId, today, '06:35', 'Fresh Morning Start', 'Completed sunlight & hydration routine before checking notifications.', 'Health', 'Energized', 5, nowIso, nowIso);
   }
 
-  const waterRow = db.prepare('SELECT id FROM water_logs WHERE user_id = ? AND date = ?').get(userId, today);
+  const waterRow = await db.prepare('SELECT id FROM water_logs WHERE user_id = ? AND date = ?').get(userId, today);
   if (!waterRow) {
-    db.prepare('INSERT INTO water_logs (id, user_id, date, glasses, target_glasses, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+    await db.prepare('INSERT INTO water_logs (id, user_id, date, glasses, target_glasses, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
       uid('wat'),
       userId,
       today,
@@ -811,52 +813,52 @@ function ensureStarterAlarmsAndDiary() {
   }
 }
 
-function ensureStarterTrackers() {
-  const firstUser = db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
+async function ensureStarterTrackers() {
+  const firstUser = await db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
   if (!firstUser) return;
   const userId = firstUser.id;
   const nowIso = new Date().toISOString();
   const today = getTodayInTimezone('Asia/Kolkata');
   const yesterday = addDays(today, -1);
 
-  const waterEntryCnt = (db.prepare('SELECT COUNT(*) as c FROM water_entries WHERE user_id = ?').get(userId) as { c: number }).c;
+  const waterEntryCnt = (await db.prepare('SELECT COUNT(*) as c FROM water_entries WHERE user_id = ?').get(userId) as { c: number }).c;
   if (waterEntryCnt === 0) {
     const insertWaterEntry = db.prepare(
       'INSERT INTO water_entries (id, user_id, date, time, amount_ml, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
-    insertWaterEntry.run(uid('wen'), userId, today, '06:45', 250, 'Morning warm water', nowIso);
-    insertWaterEntry.run(uid('wen'), userId, today, '09:30', 250, 'Study break', nowIso);
-    insertWaterEntry.run(uid('wen'), userId, today, '12:15', 250, 'Before lunch', nowIso);
-    insertWaterEntry.run(uid('wen'), userId, yesterday, '07:00', 500, 'Morning hydration', nowIso);
-    insertWaterEntry.run(uid('wen'), userId, yesterday, '13:00', 500, 'Midday refill', nowIso);
-    insertWaterEntry.run(uid('wen'), userId, yesterday, '18:30', 500, 'Evening walk', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, today, '06:45', 250, 'Morning warm water', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, today, '09:30', 250, 'Study break', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, today, '12:15', 250, 'Before lunch', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, yesterday, '07:00', 500, 'Morning hydration', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, yesterday, '13:00', 500, 'Midday refill', nowIso);
+    await insertWaterEntry.run(uid('wen'), userId, yesterday, '18:30', 500, 'Evening walk', nowIso);
   }
 
-  const trackerCnt = (db.prepare('SELECT COUNT(*) as c FROM tracker_entries WHERE user_id = ?').get(userId) as { c: number }).c;
+  const trackerCnt = (await db.prepare('SELECT COUNT(*) as c FROM tracker_entries WHERE user_id = ?').get(userId) as { c: number }).c;
   if (trackerCnt === 0) {
     const insertTracker = db.prepare(
       'INSERT INTO tracker_entries (id, user_id, tracker_key, date, time, value_number, unit, label, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
-    insertTracker.run(uid('trk'), userId, 'sleep', today, '06:20', 7.5, 'hrs', 'Restful Sleep', 'Woke up with morning alarm', nowIso);
-    insertTracker.run(uid('trk'), userId, 'steps', today, '11:30', 3400, 'steps', 'Morning + Break Walk', '', nowIso);
-    insertTracker.run(uid('trk'), userId, 'exercise', today, '07:10', 25, 'min', 'Mobility & Sunlight Walk', '', nowIso);
-    insertTracker.run(uid('trk'), userId, 'mood', today, '08:00', 4, '/5', 'Good', 'Clear focus for study block', nowIso);
-    insertTracker.run(uid('trk'), userId, 'energy', today, '08:00', 4, '/5', 'Good', 'Fresh after hydration', nowIso);
-    insertTracker.run(uid('trk'), userId, 'sleep', yesterday, '06:30', 7.0, 'hrs', 'Steady rest', '', nowIso);
-    insertTracker.run(uid('trk'), userId, 'steps', yesterday, '20:00', 6800, 'steps', 'Full day', '', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'sleep', today, '06:20', 7.5, 'hrs', 'Restful Sleep', 'Woke up with morning alarm', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'steps', today, '11:30', 3400, 'steps', 'Morning + Break Walk', '', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'exercise', today, '07:10', 25, 'min', 'Mobility & Sunlight Walk', '', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'mood', today, '08:00', 4, '/5', 'Good', 'Clear focus for study block', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'energy', today, '08:00', 4, '/5', 'Good', 'Fresh after hydration', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'sleep', yesterday, '06:30', 7.0, 'hrs', 'Steady rest', '', nowIso);
+    await insertTracker.run(uid('trk'), userId, 'steps', yesterday, '20:00', 6800, 'steps', 'Full day', '', nowIso);
   }
 }
 
-function ensureDefaultHandwritingProfile() {
-  const firstUser = db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
+async function ensureDefaultHandwritingProfile() {
+  const firstUser = await db.prepare('SELECT id FROM users ORDER BY created_at ASC LIMIT 1').get() as { id: string } | undefined;
   if (!firstUser) return;
   const userId = firstUser.id;
   const cnt = (
-    db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
+    await db.prepare('SELECT COUNT(*) as c FROM handwriting_profiles WHERE user_id = ?').get(userId) as { c: number }
   ).c;
   if (cnt === 0) {
     const nowIso = new Date().toISOString();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO handwriting_profiles (
         id, user_id, name, language, generation_status, is_default, ink_color, slant_deg,
         letter_spacing, line_scale, paper_style, page_size, orientation, margin_mm,
@@ -867,9 +869,9 @@ function ensureDefaultHandwritingProfile() {
   }
 }
 
-export function getAuthenticatedUserBySessionToken(token?: string): UserProfile | null {
+export async function getAuthenticatedUserBySessionToken(token?: string):Promise<UserProfile | null> {
   if (!token) return null;
-  const row = db
+  const row = await db
     .prepare(
       `SELECT u.id, u.name, u.email, u.role, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?`
     )
@@ -880,10 +882,10 @@ export function getAuthenticatedUserBySessionToken(token?: string): UserProfile 
   return { id: row.id, name: row.name, email: row.email, role: row.role, createdAt: row.created_at };
 }
 
-export function getUserBySessionToken(token?: string): UserProfile {
-  const authed = getAuthenticatedUserBySessionToken(token);
+export async function getUserBySessionToken(token?: string):Promise<UserProfile> {
+  const authed = await getAuthenticatedUserBySessionToken(token);
   if (authed) return authed;
-  const fallback = db
+  const fallback = await db
     .prepare('SELECT id, name, email, role, created_at FROM users ORDER BY created_at ASC LIMIT 1')
     .get() as { id: string; name: string; email: string; role: string; created_at: string };
   return {
@@ -895,8 +897,8 @@ export function getUserBySessionToken(token?: string): UserProfile {
   };
 }
 
-export function getSettings(userId: string): AppSettings {
-  const row = db.prepare('SELECT json_data FROM settings WHERE user_id = ?').get(userId) as
+export async function getSettings(userId: string):Promise<AppSettings> {
+  const row = await db.prepare('SELECT json_data FROM settings WHERE user_id = ?').get(userId) as
     | { json_data: string }
     | undefined;
   if (!row) return { ...DEFAULT_SETTINGS };
@@ -907,29 +909,29 @@ export function getSettings(userId: string): AppSettings {
   }
 }
 
-export function saveSettings(userId: string, partial: Partial<AppSettings>): AppSettings {
+export async function saveSettings(userId: string, partial: Partial<AppSettings>):Promise<AppSettings> {
   const merged = {
-    ...getSettings(userId),
+    ...await getSettings(userId),
     ...partial,
     dashboardWidgets: {
-      ...getSettings(userId).dashboardWidgets,
+      ...(await getSettings(userId)).dashboardWidgets,
       ...(partial.dashboardWidgets ?? {}),
     },
   };
-  db.prepare(
+  await db.prepare(
     'INSERT INTO settings (user_id, json_data, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET json_data = excluded.json_data, updated_at = excluded.updated_at'
   ).run(userId, JSON.stringify(merged), new Date().toISOString());
   return merged;
 }
 
-export function getRoutines(userId: string, date?: string): Routine[] {
-  const rows = db
+export async function getRoutines(userId: string, date?: string):Promise<Routine[]> {
+  const rows = await db
     .prepare('SELECT * FROM routines WHERE user_id = ? ORDER BY sort_order ASC, start_time ASC')
     .all(userId) as Array<Record<string, unknown>>;
 
   const occMap = new Map<string, { status: string; completed_at: string | null; skipped_reason: string | null; notes: string }>();
   if (date) {
-    const occRows = db
+    const occRows = await db
       .prepare('SELECT routine_id, status, completed_at, skipped_reason, notes FROM routine_occurrences WHERE user_id = ? AND date = ?')
       .all(userId, date) as Array<{
       routine_id: string;
@@ -974,8 +976,8 @@ export function getRoutines(userId: string, date?: string): Routine[] {
   });
 }
 
-export function getAllRoutineOccurrences(userId: string) {
-  const rows = db
+export async function getAllRoutineOccurrences(userId: string) {
+  const rows = await db
     .prepare('SELECT routine_id, date, status, completed_at, skipped_reason FROM routine_occurrences WHERE user_id = ?')
     .all(userId) as Array<{
     routine_id: string;
@@ -993,11 +995,11 @@ export function getAllRoutineOccurrences(userId: string) {
   }));
 }
 
-export function getTasks(userId: string): Task[] {
-  const rows = db
+export async function getTasks(userId: string):Promise<Task[]> {
+  const rows = await db
     .prepare('SELECT * FROM tasks WHERE user_id = ? ORDER BY due_date ASC, due_time ASC, created_at DESC')
     .all(userId) as Array<Record<string, unknown>>;
-  const subtaskRows = db
+  const subtaskRows = await db
     .prepare('SELECT s.* FROM subtasks s JOIN tasks t ON t.id = s.task_id WHERE t.user_id = ?')
     .all(userId) as Array<{ id: string; task_id: string; title: string; completed: number }>;
 
@@ -1029,8 +1031,8 @@ export function getTasks(userId: string): Task[] {
   }));
 }
 
-export function getCalendarEvents(userId: string): CalendarEvent[] {
-  const rows = db
+export async function getCalendarEvents(userId: string):Promise<CalendarEvent[]> {
+  const rows = await db
     .prepare('SELECT * FROM calendar_events WHERE user_id = ? ORDER BY date ASC, start_time ASC')
     .all(userId) as Array<Record<string, unknown>>;
   return rows.map((e) => ({
@@ -1052,11 +1054,11 @@ export function getCalendarEvents(userId: string): CalendarEvent[] {
   }));
 }
 
-export function getGoals(userId: string): Goal[] {
-  const rows = db
+export async function getGoals(userId: string):Promise<Goal[]> {
+  const rows = await db
     .prepare('SELECT * FROM goals WHERE user_id = ? ORDER BY created_at DESC')
     .all(userId) as Array<Record<string, unknown>>;
-  const mRows = db
+  const mRows = await db
     .prepare('SELECT m.* FROM milestones m JOIN goals g ON g.id = m.goal_id WHERE g.user_id = ?')
     .all(userId) as Array<{ id: string; goal_id: string; title: string; completed: number; target_date: string | null }>;
 
@@ -1093,11 +1095,11 @@ export function getGoals(userId: string): Goal[] {
   }));
 }
 
-export function getHabits(userId: string): Habit[] {
-  const rows = db
+export async function getHabits(userId: string):Promise<Habit[]> {
+  const rows = await db
     .prepare('SELECT * FROM habits WHERE user_id = ? ORDER BY created_at ASC')
     .all(userId) as Array<Record<string, unknown>>;
-  const entryRows = db
+  const entryRows = await db
     .prepare('SELECT * FROM habit_entries WHERE user_id = ? ORDER BY date DESC')
     .all(userId) as Array<{ id: string; habit_id: string; date: string; completed: number; notes: string }>;
 
@@ -1127,8 +1129,8 @@ export function getHabits(userId: string): Habit[] {
   }));
 }
 
-export function getStudySubjects(userId: string): StudySubject[] {
-  const rows = db.prepare('SELECT * FROM study_subjects WHERE user_id = ? ORDER BY created_at ASC').all(userId) as Array<Record<string, unknown>>;
+export async function getStudySubjects(userId: string):Promise<StudySubject[]> {
+  const rows = await db.prepare('SELECT * FROM study_subjects WHERE user_id = ? ORDER BY created_at ASC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((s) => ({
     id: String(s.id),
     userId: String(s.user_id),
@@ -1144,8 +1146,8 @@ export function getStudySubjects(userId: string): StudySubject[] {
   }));
 }
 
-export function getStudySessions(userId: string): StudySession[] {
-  const rows = db
+export async function getStudySessions(userId: string):Promise<StudySession[]> {
+  const rows = await db
     .prepare(
       `SELECT ss.*, sub.name as subject_name FROM study_sessions ss LEFT JOIN study_subjects sub ON sub.id = ss.subject_id WHERE ss.user_id = ? ORDER BY ss.date DESC, ss.created_at DESC`
     )
@@ -1163,8 +1165,8 @@ export function getStudySessions(userId: string): StudySession[] {
   }));
 }
 
-export function getWorkProjects(userId: string): WorkProject[] {
-  const rows = db.prepare('SELECT * FROM work_projects WHERE user_id = ? ORDER BY deadline ASC').all(userId) as Array<Record<string, unknown>>;
+export async function getWorkProjects(userId: string):Promise<WorkProject[]> {
+  const rows = await db.prepare('SELECT * FROM work_projects WHERE user_id = ? ORDER BY deadline ASC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((w) => ({
     id: String(w.id),
     userId: String(w.user_id),
@@ -1180,8 +1182,8 @@ export function getWorkProjects(userId: string): WorkProject[] {
   }));
 }
 
-export function getWorkSessions(userId: string): WorkSession[] {
-  const rows = db
+export async function getWorkSessions(userId: string):Promise<WorkSession[]> {
+  const rows = await db
     .prepare(
       `SELECT ws.*, wp.title as project_title FROM work_sessions ws LEFT JOIN work_projects wp ON wp.id = ws.project_id WHERE ws.user_id = ? ORDER BY ws.date DESC, ws.created_at DESC`
     )
@@ -1198,8 +1200,8 @@ export function getWorkSessions(userId: string): WorkSession[] {
   }));
 }
 
-export function getFocusSessions(userId: string): FocusSession[] {
-  const rows = db.prepare('SELECT * FROM focus_sessions WHERE user_id = ? ORDER BY started_at DESC').all(userId) as Array<Record<string, unknown>>;
+export async function getFocusSessions(userId: string):Promise<FocusSession[]> {
+  const rows = await db.prepare('SELECT * FROM focus_sessions WHERE user_id = ? ORDER BY started_at DESC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((f) => ({
     id: String(f.id),
     userId: String(f.user_id),
@@ -1215,8 +1217,8 @@ export function getFocusSessions(userId: string): FocusSession[] {
   }));
 }
 
-export function getNotes(userId: string): NoteItem[] {
-  const rows = db.prepare('SELECT * FROM notes WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC').all(userId) as Array<Record<string, unknown>>;
+export async function getNotes(userId: string):Promise<NoteItem[]> {
+  const rows = await db.prepare('SELECT * FROM notes WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((n) => ({
     id: String(n.id),
     userId: String(n.user_id),
@@ -1234,8 +1236,8 @@ export function getNotes(userId: string): NoteItem[] {
   }));
 }
 
-export function getJournalEntries(userId: string): JournalEntry[] {
-  const rows = db.prepare('SELECT * FROM journal_entries WHERE user_id = ? ORDER BY date DESC, updated_at DESC').all(userId) as Array<Record<string, unknown>>;
+export async function getJournalEntries(userId: string):Promise<JournalEntry[]> {
+  const rows = await db.prepare('SELECT * FROM journal_entries WHERE user_id = ? ORDER BY date DESC, updated_at DESC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((j) => ({
     id: String(j.id),
     userId: String(j.user_id),
@@ -1263,8 +1265,8 @@ export function getJournalEntries(userId: string): JournalEntry[] {
   }));
 }
 
-export function getNotifications(userId: string): AppNotification[] {
-  const rows = db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 40').all(userId) as Array<Record<string, unknown>>;
+export async function getNotifications(userId: string):Promise<AppNotification[]> {
+  const rows = await db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 40').all(userId) as Array<Record<string, unknown>>;
   return rows.map((n) => ({
     id: String(n.id),
     userId: String(n.user_id),
@@ -1278,8 +1280,8 @@ export function getNotifications(userId: string): AppNotification[] {
   }));
 }
 
-export function getAiConversations(userId: string): AiConversation[] {
-  const rows = db.prepare('SELECT * FROM ai_conversations WHERE user_id = ? ORDER BY updated_at DESC').all(userId) as Array<Record<string, unknown>>;
+export async function getAiConversations(userId: string):Promise<AiConversation[]> {
+  const rows = await db.prepare('SELECT * FROM ai_conversations WHERE user_id = ? ORDER BY updated_at DESC').all(userId) as Array<Record<string, unknown>>;
   return rows.map((c) => ({
     id: String(c.id),
     userId: String(c.user_id),
@@ -1289,8 +1291,8 @@ export function getAiConversations(userId: string): AiConversation[] {
   }));
 }
 
-export function getAiMessages(conversationId: string): AiMessage[] {
-  const rows = db.prepare('SELECT * FROM ai_messages WHERE conversation_id = ? ORDER BY created_at ASC').all(conversationId) as Array<Record<string, unknown>>;
+export async function getAiMessages(conversationId: string):Promise<AiMessage[]> {
+  const rows = await db.prepare('SELECT * FROM ai_messages WHERE conversation_id = ? ORDER BY created_at ASC').all(conversationId) as Array<Record<string, unknown>>;
   return rows.map((m) => ({
     id: String(m.id),
     conversationId: String(m.conversation_id),
@@ -1310,8 +1312,8 @@ export function getAiMessages(conversationId: string): AiMessage[] {
   }));
 }
 
-export function getAlarms(userId: string): Alarm[] {
-  const rows = db
+export async function getAlarms(userId: string):Promise<Alarm[]> {
+  const rows = await db
     .prepare('SELECT * FROM alarms WHERE user_id = ? ORDER BY enabled DESC, time ASC')
     .all(userId) as Array<Record<string, unknown>>;
   return rows.map((a) => ({
@@ -1335,13 +1337,13 @@ export function getAlarms(userId: string): Alarm[] {
   }));
 }
 
-export function getDiaryLogs(userId: string, date?: string): DiaryLogEntry[] {
+export async function getDiaryLogs(userId: string, date?: string):Promise<DiaryLogEntry[]> {
   const rows = (
     date
-      ? db
+      ? await db
           .prepare('SELECT * FROM diary_logs WHERE user_id = ? AND date = ? ORDER BY entry_time ASC, created_at ASC')
           .all(userId, date)
-      : db
+      : await db
           .prepare('SELECT * FROM diary_logs WHERE user_id = ? ORDER BY date DESC, entry_time ASC')
           .all(userId)
   ) as Array<Record<string, unknown>>;
@@ -1361,13 +1363,13 @@ export function getDiaryLogs(userId: string, date?: string): DiaryLogEntry[] {
   }));
 }
 
-export function getWaterEntries(userId: string, date?: string): WaterLogEntry[] {
+export async function getWaterEntries(userId: string, date?: string):Promise<WaterLogEntry[]> {
   const rows = (
     date
-      ? db
+      ? await db
           .prepare('SELECT * FROM water_entries WHERE user_id = ? AND date = ? ORDER BY time DESC, created_at DESC')
           .all(userId, date)
-      : db
+      : await db
           .prepare('SELECT * FROM water_entries WHERE user_id = ? ORDER BY date DESC, time DESC, created_at DESC')
           .all(userId)
   ) as Array<Record<string, unknown>>;
@@ -1383,13 +1385,13 @@ export function getWaterEntries(userId: string, date?: string): WaterLogEntry[] 
   }));
 }
 
-export function getWaterIntake(userId: string, date: string): WaterIntake {
-  const settings = getSettings(userId);
+export async function getWaterIntake(userId: string, date: string):Promise<WaterIntake> {
+  const settings = await getSettings(userId);
   const goalMl = Math.max(250, Number(settings.dailyWaterGoalMl ?? 2500));
-  const row = db
+  const row = await db
     .prepare('SELECT glasses, target_glasses FROM water_logs WHERE user_id = ? AND date = ?')
     .get(userId, date) as { glasses: number; target_glasses: number } | undefined;
-  const entries = getWaterEntries(userId, date);
+  const entries = await getWaterEntries(userId, date);
   const entriesTotalMl = entries.reduce((sum, e) => sum + Math.max(0, e.amountMl), 0);
   const totalMl = entries.length > 0 ? entriesTotalMl : (row?.glasses ?? 0) * 250;
   const glasses = entries.length > 0 ? Math.round((totalMl / 250) * 10) / 10 : (row?.glasses ?? 0);
@@ -1405,13 +1407,13 @@ export function getWaterIntake(userId: string, date: string): WaterIntake {
   };
 }
 
-export function getTrackerEntries(userId: string, date?: string): TrackerEntry[] {
+export async function getTrackerEntries(userId: string, date?: string):Promise<TrackerEntry[]> {
   const rows = (
     date
-      ? db
+      ? await db
           .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND date = ? ORDER BY time DESC, created_at DESC')
           .all(userId, date)
-      : db
+      : await db
           .prepare('SELECT * FROM tracker_entries WHERE user_id = ? ORDER BY date DESC, time DESC, created_at DESC')
           .all(userId)
   ) as Array<Record<string, unknown>>;
@@ -1430,8 +1432,8 @@ export function getTrackerEntries(userId: string, date?: string): TrackerEntry[]
   }));
 }
 
-export function getCustomTrackers(userId: string): CustomTracker[] {
-  const rows = db
+export async function getCustomTrackers(userId: string):Promise<CustomTracker[]> {
+  const rows = await db
     .prepare('SELECT * FROM custom_trackers WHERE user_id = ? ORDER BY created_at ASC')
     .all(userId) as Array<Record<string, unknown>>;
 
@@ -1447,11 +1449,11 @@ export function getCustomTrackers(userId: string): CustomTracker[] {
   }));
 }
 
-export function getDayContext(userId: string, date: string, referenceToday: string): DayContext {
-  const allRoutines = getRoutines(userId, date);
+export async function getDayContext(userId: string, date: string, referenceToday: string):Promise<DayContext> {
+  const allRoutines = await getRoutines(userId, date);
   const routines = allRoutines.filter((r) => doesRoutineOccurOnDate(r, date));
 
-  const allTasks = getTasks(userId);
+  const allTasks = await getTasks(userId);
   const tasks = allTasks.filter((t) => t.dueDate === date);
   const overdueTasks =
     date === referenceToday
@@ -1464,16 +1466,16 @@ export function getDayContext(userId: string, date: string, referenceToday: stri
         )
       : [];
 
-  const events = getCalendarEvents(userId).filter((e) => e.date === date);
-  const studySessions = getStudySessions(userId).filter((s) => s.date === date);
-  const workSessions = getWorkSessions(userId).filter((w) => w.date === date);
-  const focusSessions = getFocusSessions(userId).filter((f) => f.date === date);
-  const journal = getJournalEntries(userId).find((j) => j.date === date) ?? null;
-  const diaryLogs = getDiaryLogs(userId, date);
-  const waterIntake = getWaterIntake(userId, date);
-  const trackerEntries = getTrackerEntries(userId, date);
-  const habits = getHabits(userId);
-  const notes = getNotes(userId).filter((n) => n.linkedDate === date);
+  const events = (await getCalendarEvents(userId)).filter((e) => e.date === date);
+  const studySessions = (await getStudySessions(userId)).filter((s) => s.date === date);
+  const workSessions = (await getWorkSessions(userId)).filter((w) => w.date === date);
+  const focusSessions = (await getFocusSessions(userId)).filter((f) => f.date === date);
+  const journal = (await getJournalEntries(userId)).find((j) => j.date === date) ?? null;
+  const diaryLogs = await getDiaryLogs(userId, date);
+  const waterIntake = await getWaterIntake(userId, date);
+  const trackerEntries = await getTrackerEntries(userId, date);
+  const habits = await getHabits(userId);
+  const notes = (await getNotes(userId)).filter((n) => n.linkedDate === date);
 
   const routinesCompleted = routines.filter((r) => r.occurrenceStatus === 'completed').length;
   const tasksCompleted = tasks.filter((t) => t.status === 'Completed').length;
@@ -1491,7 +1493,7 @@ export function getDayContext(userId: string, date: string, referenceToday: stri
   });
 
   // Persist daily snapshot score non-destructively
-  db.prepare(
+  await db.prepare(
     `INSERT INTO daily_records (id, user_id, date, productivity_score, summary_note, updated_at)
      VALUES (?, ?, ?, ?, '', ?)
      ON CONFLICT(user_id, date) DO UPDATE SET productivity_score = excluded.productivity_score, updated_at = excluded.updated_at`
@@ -1516,9 +1518,12 @@ export function getDayContext(userId: string, date: string, referenceToday: stri
   };
 }
 
-export function createSqliteBackupSnapshot(): string {
+export async function createSqliteBackupSnapshot():Promise<string> {
+  if (isTursoMode()) {
+    return `turso-cloud-snapshot-${Date.now()}`;
+  }
   // Flush WAL frames into main database file before copying so snapshots are complete
-  db.exec('PRAGMA wal_checkpoint(FULL);');
+  await db.exec('PRAGMA wal_checkpoint(FULL);');
   const backupName = `mydayos.backup.${Date.now()}.sqlite`;
   const backupPath = path.join(DATA_DIR, backupName);
   fs.copyFileSync(DB_PATH, backupPath);
@@ -1539,26 +1544,26 @@ export function createSqliteBackupSnapshot(): string {
   return backupName;
 }
 
-export function getStorageStats(userId: string) {
-  const sizeBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
-  const count = (table: string) =>
-    (db.prepare(`SELECT COUNT(*) as c FROM ${table} WHERE user_id = ?`).get(userId) as { c: number }).c;
+export async function getStorageStats(userId: string) {
+  const sizeBytes = !isTursoMode() && fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+  const count = async (table: string) =>
+    ((await db.prepare(`SELECT COUNT(*) as c FROM ${table} WHERE user_id = ?`).get(userId)) as { c: number }).c;
   return {
-    dbPath: 'data/mydayos.sqlite',
+    dbPath: isTursoMode() ? 'Turso Cloud SQLite (libSQL)' : 'data/mydayos.sqlite',
     sizeBytes,
     counts: {
-      routines: count('routines'),
-      tasks: count('tasks'),
-      alarms: count('alarms'),
-      events: count('calendar_events'),
-      goals: count('goals'),
-      habits: count('habits'),
-      notes: count('notes'),
-      journals: count('journal_entries'),
-      diaryLogs: count('diary_logs'),
-      waterEntries: count('water_entries'),
-      trackerEntries: count('tracker_entries'),
-      focusSessions: count('focus_sessions'),
+      routines: await count('routines'),
+      tasks: await count('tasks'),
+      alarms: await count('alarms'),
+      events: await count('calendar_events'),
+      goals: await count('goals'),
+      habits: await count('habits'),
+      notes: await count('notes'),
+      journals: await count('journal_entries'),
+      diaryLogs: await count('diary_logs'),
+      waterEntries: await count('water_entries'),
+      trackerEntries: await count('tracker_entries'),
+      focusSessions: await count('focus_sessions'),
     },
   };
 }
@@ -1574,10 +1579,10 @@ export interface DocumentVerificationRecord {
   revokedAt?: string | null;
 }
 
-export function issueDocumentVerification(
+export async function issueDocumentVerification(
   userId: string,
   params: { preparedBy: string; title: string; content: string; disclosure?: string }
-): DocumentVerificationRecord {
+):Promise<DocumentVerificationRecord> {
   const now = new Date().toISOString();
   const datePart = now.slice(0, 10).replace(/-/g, '');
   const randPart = crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -1585,7 +1590,7 @@ export function issueDocumentVerification(
   const contentSha256 = crypto.createHash('sha256').update(params.content || '', 'utf8').digest('hex');
   const disclosure =
     params.disclosure?.trim() || 'Digitally generated in my personal handwriting style';
-  db.prepare(
+  await db.prepare(
     `INSERT INTO document_verifications
      (doc_id, user_id, prepared_by, title, content_sha256, disclosure, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`
@@ -1602,8 +1607,8 @@ export function issueDocumentVerification(
   };
 }
 
-export function listDocumentVerifications(userId: string): DocumentVerificationRecord[] {
-  const rows = db
+export async function listDocumentVerifications(userId: string):Promise<DocumentVerificationRecord[]> {
+  const rows = await db
     .prepare(
       `SELECT doc_id as docId, prepared_by as preparedBy, title, content_sha256 as contentSha256,
               disclosure, status, created_at as createdAt, revoked_at as revokedAt
@@ -1616,8 +1621,8 @@ export function listDocumentVerifications(userId: string): DocumentVerificationR
   return rows;
 }
 
-export function verifyDocumentRecord(docId: string, contentToCheck?: string) {
-  const row = db
+export async function verifyDocumentRecord(docId: string, contentToCheck?: string) {
+  const row = await db
     .prepare(
       `SELECT doc_id as docId, prepared_by as preparedBy, title, content_sha256 as contentSha256,
               disclosure, status, created_at as createdAt, revoked_at as revokedAt
@@ -1636,9 +1641,9 @@ export function verifyDocumentRecord(docId: string, contentToCheck?: string) {
   return { found: true as const, record: row, integrityMatch };
 }
 
-export function revokeDocumentVerification(userId: string, docId: string): boolean {
+export async function revokeDocumentVerification(userId: string, docId: string):Promise<boolean> {
   const now = new Date().toISOString();
-  const res = db
+  const res = await db
     .prepare(
       `UPDATE document_verifications SET status = 'revoked', revoked_at = ? WHERE doc_id = ? AND user_id = ?`
     )
