@@ -536,7 +536,6 @@ export default function App() {
         } else {
           await api.post('/api/auth/login', { email: authEmail, password: authPassword });
         }
-        setAuthRequired(false);
         await refresh();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Authentication failed.');
