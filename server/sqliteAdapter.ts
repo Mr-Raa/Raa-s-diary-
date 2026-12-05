@@ -1,4 +1,3 @@
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { createClient, type Client, type InValue } from '@libsql/client';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,11 +17,18 @@ export const DATA_DIR = process.env.DATA_DIR
 
 export const DB_PATH = path.join(DATA_DIR, 'mydayos.sqlite');
 
-let localDbInstance: DatabaseSync | null = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let localDbInstance: any = null;
 let tursoClientInstance: Client | null = null;
 
-function getLocalDb(): DatabaseSync {
+async function getLocalDb() {
   if (!localDbInstance) {
+    if (process.env.VERCEL && !isTursoMode()) {
+      throw new Error(
+        'TURSO_DATABASE_URL is not configured in Vercel Environment Variables. Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel Settings -> Environment Variables and Redeploy.'
+      );
+    }
+    const { DatabaseSync } = await import('node:sqlite');
     fs.mkdirSync(DATA_DIR, { recursive: true });
     localDbInstance = new DatabaseSync(DB_PATH);
     localDbInstance.exec('PRAGMA journal_mode = WAL;');
@@ -41,8 +47,8 @@ function getTursoClient(): Client {
   return tursoClientInstance;
 }
 
-function normalizeLocalParams(params: unknown[]): SQLInputValue[] {
-  return params.map((p) => (p === undefined ? null : (p as SQLInputValue)));
+function normalizeLocalParams(params: unknown[]): Array<string | number | bigint | Uint8Array | null> {
+  return params.map((p) => (p === undefined ? null : (p as string | number | bigint | Uint8Array | null)));
 }
 
 function normalizeTursoParams(params: unknown[]): InValue[] {
@@ -54,7 +60,8 @@ export async function dbExec(sql: string): Promise<void> {
     await getTursoClient().executeMultiple(sql);
     return;
   }
-  getLocalDb().exec(sql);
+  const db = await getLocalDb();
+  db.exec(sql);
 }
 
 export async function dbGet<T = Record<string, unknown>>(
@@ -69,7 +76,8 @@ export async function dbGet<T = Record<string, unknown>>(
     const row = res.rows[0];
     return row ? ({ ...row } as unknown as T) : undefined;
   }
-  return getLocalDb()
+  const db = await getLocalDb();
+  return db
     .prepare(sql)
     .get(...normalizeLocalParams(params)) as T | undefined;
 }
@@ -85,7 +93,8 @@ export async function dbAll<T = Record<string, unknown>>(
     });
     return res.rows.map((r) => ({ ...r } as unknown as T));
   }
-  return getLocalDb()
+  const db = await getLocalDb();
+  return db
     .prepare(sql)
     .all(...normalizeLocalParams(params)) as T[];
 }
@@ -101,7 +110,8 @@ export async function dbRun(
     });
     return { changes: Number(res.rowsAffected ?? 0) };
   }
-  const info = getLocalDb()
+  const db = await getLocalDb();
+  const info = db
     .prepare(sql)
     .run(...normalizeLocalParams(params));
   return { changes: Number(info.changes ?? 0) };
