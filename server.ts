@@ -10,6 +10,7 @@ import {
   getAiMessages,
   getAlarms,
   getAllRoutineOccurrences,
+  getAuthenticatedUserBySessionToken,
   getCalendarEvents,
   getCustomTrackers,
   getDayContext,
@@ -39,9 +40,48 @@ import {
   uid,
   verifyPassword,
   DEFAULT_SETTINGS,
+  issueDocumentVerification,
+  listDocumentVerifications,
+  verifyDocumentRecord,
+  revokeDocumentVerification,
 } from './server/db';
+import {
+  discoverHuggingFaceModels,
+  getAiProviderStatus,
+  testHuggingFaceModel,
+} from './server/hfRouter';
+import {
+  createRateLimiter,
+  isStrictAuthRequired,
+  securityHeadersMiddleware,
+  validateBase64ImagePayload,
+} from './server/security';
+import {
+  addAiMemory,
+  clearHandwritingGlyphsForProfile,
+  deleteAiMemory,
+  deleteHandwritingGlyph,
+  deleteHandwritingProfile,
+  exportFullUserBackup,
+  getAiMemories,
+  getExportHistory,
+  getHandwritingGlyphs,
+  getHandwritingProfiles,
+  logExportHistory,
+  resetUserWorkspace,
+  restoreFullUserBackup,
+  setDefaultHandwritingProfile,
+  upsertHandwritingGlyphs,
+  upsertHandwritingProfile,
+} from './server/studioDb';
+import {
+  analyzeHandwritingPhoto,
+  assistJournalText,
+  assistNoteContent,
+} from './server/studioAi';
 import { getTodayInTimezone } from './src/utils/dateLogic';
 import { buildDateRangeAnalytics } from './src/utils/analyticsLogic';
+import { buildAlarmIcsCalendar } from './src/utils/alarmLogic';
 import {
   normalizeExternalQuotePayload,
   pickRandomAffirmation,
@@ -59,7 +99,16 @@ function loadAi() {
 initDatabase();
 
 const app = express();
+app.use(securityHeadersMiddleware);
 app.use(express.json({ limit: '15mb' }));
+
+const authLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, maxRequests: 25 });
+const aiLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 45 });
+const verifyLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 60 });
+
+app.use('/api/auth', authLimiter);
+app.use('/api/ai', aiLimiter);
+app.use('/api/documents/verify', verifyLimiter);
 
 function parseCookies(req: Request): Record<string, string> {
   const header = req.headers.cookie;
@@ -75,15 +124,43 @@ function parseCookies(req: Request): Record<string, string> {
   return result;
 }
 
+const STRICT_AUTH_PATHS_OPEN = new Set([
+  '/api/health',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/logout',
+  '/api/auth/session',
+]);
+
+app.use('/api', (req, res, next) => {
+  if (!isStrictAuthRequired()) return next();
+  const fullPath = `/api${req.path}`;
+  if (STRICT_AUTH_PATHS_OPEN.has(fullPath) || fullPath.startsWith('/api/documents/verify/')) {
+    return next();
+  }
+  const cookies = parseCookies(req);
+  const authed = getAuthenticatedUserBySessionToken(cookies.myday_session);
+  if (!authed) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  next();
+});
+
 function getCurrentUser(req: Request) {
   const cookies = parseCookies(req);
+  if (isStrictAuthRequired()) {
+    const authed = getAuthenticatedUserBySessionToken(cookies.myday_session);
+    if (authed) return authed;
+  }
   return getUserBySessionToken(cookies.myday_session);
 }
 
-function setSessionCookie(res: Response, token: string) {
+function setSessionCookie(res: Response, token: string, req?: Request) {
+  const isHttps = Boolean(req?.secure || req?.headers['x-forwarded-proto'] === 'https');
+  const secureFlag = isHttps ? '; Secure' : '';
   res.setHeader(
     'Set-Cookie',
-    `myday_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
+    `myday_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax${secureFlag}; Max-Age=${60 * 60 * 24 * 30}`
   );
 }
 
@@ -188,8 +265,13 @@ app.get('/api/affirmations/random', async (req, res) => {
 
 // Auth routes
 app.get('/api/auth/session', (req, res) => {
+  if (isStrictAuthRequired()) {
+    const cookies = parseCookies(req);
+    const authed = getAuthenticatedUserBySessionToken(cookies.myday_session);
+    return res.json({ user: authed, authRequired: !authed });
+  }
   const user = getCurrentUser(req);
-  res.json({ user });
+  res.json({ user, authRequired: false });
 });
 
 app.post('/api/auth/register', (req, res) => {
@@ -333,6 +415,10 @@ app.get('/api/bootstrap', (req, res) => {
     journals: getJournalEntries(user.id),
     notifications: getNotifications(user.id),
     aiConversations: getAiConversations(user.id),
+    handwritingProfiles: getHandwritingProfiles(user.id),
+    handwritingGlyphs: getHandwritingGlyphs(user.id),
+    aiMemories: getAiMemories(user.id),
+    exportHistory: getExportHistory(user.id),
     storageStats: getStorageStats(user.id),
   });
 });
@@ -609,29 +695,50 @@ app.delete('/api/events/:id', (req, res) => {
 
 app.get('/api/calendar/export.ics', (req, res) => {
   const user = getCurrentUser(req);
+  const settings = getSettings(user.id);
+  const tz = settings.timezone || 'Asia/Kolkata';
   const events = getCalendarEvents(user.id);
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Raa\'s Diary//Personal Life OS//EN',
+    "PRODID:-//Raa's Diary//Personal Life OS//EN",
+    `X-WR-TIMEZONE:${tz}`,
   ];
   for (const e of events) {
     const dt = e.date.replace(/-/g, '');
     const st = e.startTime.replace(':', '') + '00';
     const et = e.endTime.replace(':', '') + '00';
+    const summary = e.title.replace(/[\r\n]+/g, ' ');
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${e.id}@raasdiary`);
-    lines.push(`DTSTART;TZID=Asia/Kolkata:${dt}T${st}`);
-    lines.push(`DTEND;TZID=Asia/Kolkata:${dt}T${et}`);
-    lines.push(`SUMMARY:${e.title.replace(/\n/g, ' ')}`);
-    if (e.description) lines.push(`DESCRIPTION:${e.description.replace(/\n/g, ' ')}`);
-    if (e.location) lines.push(`LOCATION:${e.location.replace(/\n/g, ' ')}`);
+    lines.push(`DTSTART;TZID=${tz}:${dt}T${st}`);
+    lines.push(`DTEND;TZID=${tz}:${dt}T${et}`);
+    lines.push(`SUMMARY:${summary}`);
+    if (e.description) lines.push(`DESCRIPTION:${e.description.replace(/[\r\n]+/g, ' ')}`);
+    if (e.location) lines.push(`LOCATION:${e.location.replace(/[\r\n]+/g, ' ')}`);
+    lines.push('BEGIN:VALARM');
+    lines.push('ACTION:DISPLAY');
+    lines.push(`DESCRIPTION:${summary}`);
+    lines.push('TRIGGER:-PT10M');
+    lines.push('END:VALARM');
     lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="raas-diary-calendar.ics"');
   res.send(lines.join('\r\n'));
+});
+
+app.get('/api/alarms/export.ics', (req, res) => {
+  const user = getCurrentUser(req);
+  const settings = getSettings(user.id);
+  const tz = settings.timezone || 'Asia/Kolkata';
+  const today = getTodayInTimezone(tz);
+  const alarms = getAlarms(user.id);
+  const ics = buildAlarmIcsCalendar(alarms, today, tz);
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="mydayos-iphone-alarms.ics"');
+  res.send(ics);
 });
 
 // Goals & Milestones
@@ -890,8 +997,8 @@ app.post('/api/notes', (req, res) => {
   const id = uid('not');
   const now = new Date().toISOString();
   db.prepare(`
-    INSERT INTO notes (id, user_id, title, content, category, tags, pinned, linked_date, linked_task_id, linked_goal_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO notes (id, user_id, title, content, category, tags, pinned, archived, linked_date, linked_task_id, linked_goal_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     user.id,
@@ -900,6 +1007,7 @@ app.post('/api/notes', (req, res) => {
     b.category || 'Personal',
     JSON.stringify(b.tags || []),
     b.pinned ? 1 : 0,
+    b.archived ? 1 : 0,
     b.linkedDate || null,
     b.linkedTaskId || null,
     b.linkedGoalId || null,
@@ -913,7 +1021,7 @@ app.put('/api/notes/:id', (req, res) => {
   const user = getCurrentUser(req);
   const b = req.body;
   db.prepare(`
-    UPDATE notes SET title = ?, content = ?, category = ?, tags = ?, pinned = ?, linked_date = ?, linked_task_id = ?, linked_goal_id = ?, updated_at = ?
+    UPDATE notes SET title = ?, content = ?, category = ?, tags = ?, pinned = ?, archived = ?, linked_date = ?, linked_task_id = ?, linked_goal_id = ?, updated_at = ?
     WHERE id = ? AND user_id = ?
   `).run(
     b.title?.trim(),
@@ -921,6 +1029,7 @@ app.put('/api/notes/:id', (req, res) => {
     b.category || 'Personal',
     JSON.stringify(b.tags || []),
     b.pinned ? 1 : 0,
+    b.archived ? 1 : 0,
     b.linkedDate || null,
     b.linkedTaskId || null,
     b.linkedGoalId || null,
@@ -952,17 +1061,52 @@ app.post('/api/journals', (req, res) => {
   }
   const now = new Date().toISOString();
   db.prepare(`
-    INSERT INTO journal_entries (id, user_id, date, mood, reflection, achievements, gratitude, locked, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO journal_entries (
+      id, user_id, date, title, entry_type, mood, reflection, original_transcript,
+      edited_text, handwriting_profile_id, tags_json, archived, achievements, gratitude, locked, created_at, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, date) DO UPDATE SET
+      title = excluded.title,
+      entry_type = excluded.entry_type,
       mood = excluded.mood,
       reflection = excluded.reflection,
+      original_transcript = excluded.original_transcript,
+      edited_text = excluded.edited_text,
+      handwriting_profile_id = excluded.handwriting_profile_id,
+      tags_json = excluded.tags_json,
+      archived = excluded.archived,
       achievements = excluded.achievements,
       gratitude = excluded.gratitude,
       locked = excluded.locked,
       updated_at = excluded.updated_at
-  `).run(uid('jrn'), user.id, b.date, b.mood || 'Focused', b.reflection || '', b.achievements || '', b.gratitude || '', b.date < today ? 1 : 0, now, now);
+  `).run(
+    uid('jrn'),
+    user.id,
+    b.date,
+    b.title || '',
+    b.entryType || 'text',
+    b.mood || 'Focused',
+    b.reflection || '',
+    b.originalTranscript || '',
+    b.editedText || '',
+    b.handwritingProfileId || '',
+    JSON.stringify(Array.isArray(b.tags) ? b.tags : []),
+    b.archived ? 1 : 0,
+    b.achievements || '',
+    b.gratitude || '',
+    b.date < today ? 1 : 0,
+    now,
+    now
+  );
   logActivity(user.id, 'save_journal', 'journal', b.date, b.explicitHistoricalEdit ? 'explicit_historical_edit' : 'daily');
+  res.json({ ok: true });
+});
+
+app.delete('/api/journals/:id', (req, res) => {
+  const user = getCurrentUser(req);
+  db.prepare('DELETE FROM journal_entries WHERE id = ? AND user_id = ?').run(req.params.id, user.id);
+  logActivity(user.id, 'delete_journal', 'journal', req.params.id, '');
   res.json({ ok: true });
 });
 
@@ -1155,6 +1299,26 @@ app.post('/api/water', (req, res) => {
     db.prepare(
       'INSERT INTO water_entries (id, user_id, date, time, amount_ml, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(id, user.id, date, timeHHmm, amountMl, '1 glass (250ml)', now);
+  } else if (typeof req.body.delta === 'number' && req.body.delta < 0) {
+    let remainingToRemove = Math.max(1, Math.round(Math.abs(req.body.delta) * 250));
+    const latestRows = db
+      .prepare('SELECT id, amount_ml FROM water_entries WHERE user_id = ? AND date = ? ORDER BY created_at DESC, rowid DESC')
+      .all(user.id, date) as Array<{ id: string; amount_ml: number }>;
+    for (const row of latestRows) {
+      if (remainingToRemove <= 0) break;
+      if (row.amount_ml > remainingToRemove) {
+        db.prepare('UPDATE water_entries SET amount_ml = ? WHERE id = ? AND user_id = ?').run(
+          row.amount_ml - remainingToRemove,
+          row.id,
+          user.id
+        );
+        remainingToRemove = 0;
+      } else {
+        db.prepare('DELETE FROM water_entries WHERE id = ? AND user_id = ?').run(row.id, user.id);
+        remainingToRemove -= row.amount_ml;
+      }
+    }
+    logActivity(user.id, 'undo_water', 'water_entry', date, `Removed ${Math.abs(req.body.delta)} glass on ${date}`);
   }
 
   if (typeof req.body.goalMl === 'number' && req.body.goalMl >= 250) {
@@ -1482,8 +1646,13 @@ app.post('/api/ai/apply-action', (req, res) => {
   const p = action.payload;
 
   try {
+    let createdType: string | undefined;
+    let createdId: string | undefined;
+
     if (action.type === 'create_task') {
       const id = uid('tsk');
+      createdType = 'task';
+      createdId = id;
       db.prepare(`
         INSERT INTO tasks (id, user_id, title, description, due_date, due_time, category, priority, status, recurrence, reminder_minutes, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Not Started', 'none', 15, '', ?, ?)
@@ -1501,6 +1670,8 @@ app.post('/api/ai/apply-action', (req, res) => {
       );
     } else if (action.type === 'create_routine') {
       const id = uid('rtn');
+      createdType = 'routine';
+      createdId = id;
       db.prepare(`
         INSERT INTO routines (id, user_id, title, description, start_time, end_time, date, category, priority, recurrence, selected_days, reminder_minutes, notes, sort_order, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 10, '', 99, ?, ?)
@@ -1527,6 +1698,8 @@ app.post('/api/ai/apply-action', (req, res) => {
       }
     } else if (action.type === 'create_event') {
       const id = uid('evt');
+      createdType = 'event';
+      createdId = id;
       db.prepare(`
         INSERT INTO calendar_events (id, user_id, title, description, date, start_time, end_time, category, color, location, recurrence, notes, source, created_at, updated_at)
         VALUES (?, ?, ?, '', ?, ?, ?, ?, '#6b9cff', ?, 'none', '', 'local', ?, ?)
@@ -1544,6 +1717,8 @@ app.post('/api/ai/apply-action', (req, res) => {
       );
     } else if (action.type === 'create_note') {
       const id = uid('not');
+      createdType = 'note';
+      createdId = id;
       db.prepare(`
         INSERT INTO notes (id, user_id, title, content, category, tags, pinned, linked_date, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, '[]', 0, ?, ?, ?)
@@ -1564,6 +1739,8 @@ app.post('/api/ai/apply-action', (req, res) => {
       }
     } else if (action.type === 'create_alarm') {
       const id = uid('alm');
+      createdType = 'alarm';
+      createdId = id;
       db.prepare(`
         INSERT INTO alarms (id, user_id, title, reminder_note, alarm_type, time, repeat_mode, selected_days, interval_minutes, start_time, end_time, tone, enabled, snooze_minutes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 1, 5, ?, ?)
@@ -1584,6 +1761,8 @@ app.post('/api/ai/apply-action', (req, res) => {
       );
     } else if (action.type === 'log_diary') {
       const id = uid('dlg');
+      createdType = 'diary_log';
+      createdId = id;
       db.prepare(`
         INSERT INTO diary_logs (id, user_id, date, entry_time, title, activity, category, mood, energy, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1614,9 +1793,12 @@ app.post('/api/ai/apply-action', (req, res) => {
         typeof p.amountMl === 'number' && p.amountMl > 0
           ? Math.round(p.amountMl)
           : Math.max(1, Number(p.delta ?? 1)) * 250;
+      const wid = uid('wen');
+      createdType = 'water_entry';
+      createdId = wid;
       db.prepare(
         'INSERT INTO water_entries (id, user_id, date, time, amount_ml, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-      ).run(uid('wen'), user.id, targetDate, timeHHmm, amountMl, 'Logged via AI', now);
+      ).run(wid, user.id, targetDate, timeHHmm, amountMl, 'Logged via AI', now);
     } else if (action.type === 'navigate_module') {
       const targetMod = String(p.module || 'dashboard');
       logActivity(user.id, 'ai_confirmed_action', action.type, messageId || 'direct', targetMod);
@@ -1631,45 +1813,348 @@ app.post('/api/ai/apply-action', (req, res) => {
         const arr = JSON.parse(row.proposed_actions);
         if (arr[actionIndex]) {
           arr[actionIndex].applied = true;
+          if (createdType && createdId) {
+            arr[actionIndex].payload = { ...arr[actionIndex].payload, createdType, createdId };
+          }
           db.prepare('UPDATE ai_messages SET proposed_actions = ? WHERE id = ?').run(JSON.stringify(arr), messageId);
         }
       }
     }
     logActivity(user.id, 'ai_confirmed_action', action.type, messageId || 'direct', JSON.stringify(p));
-    res.json({ ok: true });
+    res.json({ ok: true, createdType, createdId });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Database update failed.' });
   }
 });
 
+// Revert an applied AI action cleanly
+app.post('/api/ai/undo-action', (req, res) => {
+  const user = getCurrentUser(req);
+  const { createdType, createdId, messageId, actionIndex } = req.body as {
+    createdType?: string;
+    createdId?: string;
+    messageId?: string;
+    actionIndex?: number;
+  };
+  if (!createdType || !createdId) {
+    return res.status(400).json({ error: 'createdType and createdId are required to undo.' });
+  }
+  const tableMap: Record<string, string> = {
+    task: 'tasks',
+    routine: 'routines',
+    event: 'calendar_events',
+    note: 'notes',
+    alarm: 'alarms',
+    diary_log: 'diary_logs',
+    water_entry: 'water_entries',
+  };
+  const table = tableMap[createdType];
+  if (!table) {
+    return res.status(400).json({ error: 'Unsupported undo entity type.' });
+  }
+  db.prepare(`DELETE FROM ${table} WHERE id = ? AND user_id = ?`).run(createdId, user.id);
+
+  if (messageId && typeof actionIndex === 'number') {
+    const row = db.prepare('SELECT proposed_actions FROM ai_messages WHERE id = ?').get(messageId) as
+      | { proposed_actions: string | null }
+      | undefined;
+    if (row?.proposed_actions) {
+      const arr = JSON.parse(row.proposed_actions);
+      if (arr[actionIndex]) {
+        arr[actionIndex].applied = false;
+        db.prepare('UPDATE ai_messages SET proposed_actions = ? WHERE id = ?').run(JSON.stringify(arr), messageId);
+      }
+    }
+  }
+  logActivity(user.id, 'ai_undo_action', createdType, createdId, '');
+  res.json({ ok: true });
+});
+
 // Backup & Export
+// Handwriting Profiles & Glyphs (Personal Handwriting Studio)
+app.get('/api/handwriting/profiles', (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ profiles: getHandwritingProfiles(user.id) });
+});
+
+app.post('/api/handwriting/profiles', (req, res) => {
+  const user = getCurrentUser(req);
+  try {
+    const profile = upsertHandwritingProfile(user.id, req.body || {});
+    logActivity(user.id, 'save_handwriting_profile', 'handwriting_profile', profile.id, profile.name);
+    res.json({ profile, profiles: getHandwritingProfiles(user.id) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.put('/api/handwriting/profiles/:id', (req, res) => {
+  const user = getCurrentUser(req);
+  try {
+    const profile = upsertHandwritingProfile(user.id, { ...(req.body || {}), id: req.params.id });
+    res.json({ profile, profiles: getHandwritingProfiles(user.id) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/handwriting/profiles/:id/default', (req, res) => {
+  const user = getCurrentUser(req);
+  const profiles = setDefaultHandwritingProfile(user.id, req.params.id);
+  res.json({ profiles });
+});
+
+app.delete('/api/handwriting/profiles/:id', (req, res) => {
+  const user = getCurrentUser(req);
+  try {
+    deleteHandwritingProfile(user.id, req.params.id);
+    res.json({ ok: true, profiles: getHandwritingProfiles(user.id) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/handwriting/glyphs', (req, res) => {
+  const user = getCurrentUser(req);
+  const profileId = typeof req.query.profileId === 'string' ? req.query.profileId : undefined;
+  res.json({ glyphs: getHandwritingGlyphs(user.id, profileId) });
+});
+
+app.post('/api/handwriting/glyphs', (req, res) => {
+  const user = getCurrentUser(req);
+  const { profileId, glyphs } = req.body as { profileId: string; glyphs: Array<Record<string, unknown>> };
+  if (!profileId || !Array.isArray(glyphs)) {
+    return res.status(400).json({ error: 'profileId and glyphs array are required.' });
+  }
+  try {
+    const result = upsertHandwritingGlyphs(
+      user.id,
+      profileId,
+      glyphs as Array<{
+        char: string;
+        dataUrl: string;
+        aspect?: number;
+        source?: 'draw' | 'photo';
+      }>
+    );
+    res.json({ ok: true, ...result, glyphs: getHandwritingGlyphs(user.id, profileId) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.delete('/api/handwriting/glyphs/:id', (req, res) => {
+  const user = getCurrentUser(req);
+  deleteHandwritingGlyph(user.id, req.params.id);
+  res.json({ ok: true });
+});
+
+app.delete('/api/handwriting/profiles/:id/glyphs', (req, res) => {
+  const user = getCurrentUser(req);
+  clearHandwritingGlyphsForProfile(user.id, req.params.id);
+  res.json({ ok: true, profiles: getHandwritingProfiles(user.id) });
+});
+
+// Mark-LIV Persistent AI Memories
+app.get('/api/ai/memories', (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ memories: getAiMemories(user.id) });
+});
+
+app.post('/api/ai/memories', (req, res) => {
+  const user = getCurrentUser(req);
+  const { content, fact, category } = req.body as { content?: string; fact?: string; category?: string };
+  try {
+    const memory = addAiMemory(user.id, content || fact || '', category);
+    res.json({ memory, memories: getAiMemories(user.id) });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.delete('/api/ai/memories/:id', (req, res) => {
+  const user = getCurrentUser(req);
+  deleteAiMemory(user.id, req.params.id);
+  res.json({ ok: true, memories: getAiMemories(user.id) });
+});
+
+// Contextual AI Journal & Note Assistants + Hugging Face Model Discovery & Verification
+app.get('/api/ai/hf/models', async (req, res) => {
+  const user = getCurrentUser(req);
+  const settings = getSettings(user.id) as { hfModelId?: string };
+  const query = typeof req.query.q === 'string' ? req.query.q : '';
+  const category = typeof req.query.category === 'string' ? (req.query.category as any) : 'all';
+  const discovered = await discoverHuggingFaceModels({ query, category });
+  res.json({
+    status: getAiProviderStatus(settings.hfModelId),
+    ...discovered,
+  });
+});
+
+app.post('/api/ai/hf/test', async (req, res) => {
+  getCurrentUser(req);
+  const { modelId } = req.body as { modelId?: string };
+  if (!modelId?.trim()) {
+    return res.status(400).json({ error: 'modelId is required' });
+  }
+  const result = await testHuggingFaceModel(modelId.trim());
+  res.json(result);
+});
+
+app.get('/api/documents/verifications', (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ verifications: listDocumentVerifications(user.id) });
+});
+
+app.post('/api/documents/verifications', (req, res) => {
+  const user = getCurrentUser(req);
+  const { preparedBy, title, content, disclosure } = req.body as {
+    preparedBy?: string;
+    title?: string;
+    content?: string;
+    disclosure?: string;
+  };
+  const record = issueDocumentVerification(user.id, {
+    preparedBy: preparedBy || user.name || 'Raa',
+    title: title || 'Personal Handwritten Document',
+    content: content || '',
+    disclosure,
+  });
+  res.json({ record, verifications: listDocumentVerifications(user.id) });
+});
+
+app.get('/api/documents/verify/:docId', (req, res) => {
+  const docId = req.params.docId || '';
+  const content = typeof req.query.content === 'string' ? req.query.content : undefined;
+  const out = verifyDocumentRecord(docId, content);
+  if (!out.found) {
+    return res.status(404).json({ found: false, error: 'Document ID not found or never registered.' });
+  }
+  res.json(out);
+});
+
+app.post('/api/documents/:docId/revoke', (req, res) => {
+  const user = getCurrentUser(req);
+  const docId = req.params.docId || '';
+  const revoked = revokeDocumentVerification(user.id, docId);
+  if (!revoked) {
+    return res.status(404).json({ ok: false, error: 'Document ID not found for this user.' });
+  }
+  res.json({ ok: true, verifications: listDocumentVerifications(user.id) });
+});
+
+// Contextual AI Journal & Note Assistants
+app.post('/api/ai/journal-assist', async (req, res) => {
+  const user = getCurrentUser(req);
+  const settings = getSettings(user.id) as { hfModelId?: string };
+  const { text, action, languageHint, targetLanguage } = req.body as {
+    text: string;
+    action:
+      | 'cleanup_preserve_meaning'
+      | 'suggest_title'
+      | 'summarize'
+      | 'translate_gujarati'
+      | 'translate_hindi'
+      | 'translate_english'
+      | 'translate_language';
+    languageHint?: string;
+    targetLanguage?: string;
+  };
+  const out = await assistJournalText({
+    text: text || '',
+    action: action || 'cleanup_preserve_meaning',
+    languageHint,
+    targetLanguage,
+    hfModelId: settings.hfModelId,
+  });
+  res.json(out);
+});
+
+app.post('/api/ai/note-assist', async (req, res) => {
+  getCurrentUser(req);
+  const { title, content, action } = req.body as {
+    title: string;
+    content: string;
+    action: 'summarize' | 'action_items' | 'clean_structure' | 'polish_grammar';
+  };
+  const out = await assistNoteContent({ title: title || '', content: content || '', action: action || 'summarize' });
+  res.json(out);
+});
+
+// AI Multimodal Handwriting Photo Recognition & Glyph Detection
+app.post('/api/handwriting/recognize-photo', async (req, res) => {
+  getCurrentUser(req);
+  const { imageBase64, imageMimeType, languageHint } = req.body as {
+    imageBase64: string;
+    imageMimeType?: string;
+    languageHint?: string;
+  };
+  const check = validateBase64ImagePayload(imageBase64 || '');
+  if (!check.ok) {
+    return res.status(400).json({ error: check.error });
+  }
+  const out = await analyzeHandwritingPhoto({
+    imageBase64: check.base64,
+    imageMimeType: imageMimeType || check.mimeType,
+    languageHint,
+  });
+  res.json(out);
+});
+
+// Export History Log
+app.get('/api/exports', (req, res) => {
+  const user = getCurrentUser(req);
+  res.json({ exports: getExportHistory(user.id) });
+});
+
+app.post('/api/exports', (req, res) => {
+  const user = getCurrentUser(req);
+  const { exportType, filename, format, entryCount } = req.body as {
+    exportType?: string;
+    filename?: string;
+    format?: 'pdf' | 'png' | 'json' | 'ics';
+    entryCount?: number;
+  };
+  const item = logExportHistory(user.id, {
+    exportType: exportType || 'journal',
+    filename: filename || `mydayos-export.${format || 'pdf'}`,
+    format: format || 'pdf',
+    entryCount,
+  });
+  res.json({ item, exports: getExportHistory(user.id) });
+});
+
 app.get('/api/backup/export', (req, res) => {
   const user = getCurrentUser(req);
+  const full = exportFullUserBackup(user.id);
   const payload = {
-    exportedAt: new Date().toISOString(),
-    app: "Raa's Diary",
-    version: '1.0',
+    app: "Raa's Diary — MY DAY OS",
     user: { id: user.id, name: user.name, email: user.email },
-    settings: getSettings(user.id),
-    routines: getRoutines(user.id),
-    routineOccurrences: getAllRoutineOccurrences(user.id),
-    tasks: getTasks(user.id),
-    events: getCalendarEvents(user.id),
-    goals: getGoals(user.id),
-    habits: getHabits(user.id),
-    studySubjects: getStudySubjects(user.id),
-    studySessions: getStudySessions(user.id),
-    workProjects: getWorkProjects(user.id),
-    workSessions: getWorkSessions(user.id),
-    focusSessions: getFocusSessions(user.id),
-    notes: getNotes(user.id),
-    journals: getJournalEntries(user.id),
-    alarms: getAlarms(user.id),
-    diaryLogs: getDiaryLogs(user.id),
+    ...full,
   };
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename="raas-diary-backup-${getTodayInTimezone('Asia/Kolkata')}.json"`);
+  res.setHeader('Content-Disposition', `attachment; filename="mydayos-backup-${getTodayInTimezone('Asia/Kolkata')}.json"`);
   res.send(JSON.stringify(payload, null, 2));
+});
+
+app.post('/api/backup/restore', (req, res) => {
+  const user = getCurrentUser(req);
+  try {
+    const result = restoreFullUserBackup(user.id, req.body?.backup ?? req.body);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/workspace/reset', (req, res) => {
+  const user = getCurrentUser(req);
+  const { confirmText } = req.body as { confirmText?: string };
+  if (confirmText !== 'RESET MY DATA') {
+    return res.status(400).json({ error: 'Type RESET MY DATA to confirm workspace reset.' });
+  }
+  const result = resetUserWorkspace(user.id);
+  res.json(result);
 });
 
 app.post('/api/backup/snapshot', (req, res) => {
@@ -1737,7 +2222,9 @@ function startServer() {
       }
     });
   } else {
-    const distPath = path.resolve(process.cwd(), 'dist');
+    const distPath = process.env.MYDAYOS_DIST_DIR
+      ? path.resolve(process.env.MYDAYOS_DIST_DIR)
+      : path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distPath)) {
       app.use(
         express.static(distPath, {
@@ -1768,8 +2255,9 @@ function startServer() {
     }
   }
 
-  const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Raa's Diary server running on http://0.0.0.0:${PORT}`);
+  const bindHost = process.env.BIND_HOST || '0.0.0.0';
+  const httpServer = app.listen(PORT, bindHost, () => {
+    console.log(`Raa's Diary server running on http://${bindHost}:${PORT}`);
   });
   httpServer.on('error', (err) => {
     console.error('HTTP server failed to bind port:', err);

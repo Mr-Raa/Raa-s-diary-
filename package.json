@@ -2,15 +2,50 @@
   "name": "raas-diary",
   "private": true,
   "version": "1.0.0",
+  "description": "MY DAY OS (Raa's Diary) — Personal Daily Life Operating System",
+  "author": "Raa",
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "test": "tsx --test src/utils/*.test.ts",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist server.js dist-electron release",
+    "lint": "tsc --noEmit",
+    "desktop:server": "node scripts/build-electron-server.mjs",
+    "desktop:build": "npm run build && node scripts/build-electron-server.mjs && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.raasdiary.mydayos",
+    "productName": "MY DAY OS",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/.cache/**/*",
+      "!node_modules/{typescript,@typescript,vite,@vitejs,esbuild,@esbuild,tsx,tailwindcss,@tailwindcss,workbox-*,rollup,@rollup,@babel,lightningcss,@types,jspdf,lucide-react,motion,react,react-dom,autoprefixer,html2canvas,canvg,dompurify}/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -23,6 +58,7 @@
     "autoprefixer": "^10.4.21",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
@@ -33,5 +69,8 @@
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "electron": "^36.9.5",
+    "electron-builder": "^26.18.0"
+  }
 }

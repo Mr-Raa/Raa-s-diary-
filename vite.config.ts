@@ -29,8 +29,8 @@ export default defineConfig(({ command }) => {
                 short_name: "Raa's Diary",
                 description:
                   "Raa's Diary: Minimalist Liquid Glass Personal Life and Productivity Operating System with AURAA AI, Routines, Tasks, Diary, Focus and Alarms.",
-                theme_color: '#0c1118',
-                background_color: '#0c1118',
+                theme_color: '#f2f6fb',
+                background_color: '#f2f6fb',
                 display: 'standalone',
                 display_override: ['window-controls-overlay', 'standalone'],
                 orientation: 'any',

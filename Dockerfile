@@ -1,4 +1,4 @@
-# Production Dockerfile for Raa's Diary — Personal Life OS
+# Production Dockerfile for MY DAY OS / Raa's Diary (Hugging Face Spaces, Fly.io, VPS)
 FROM node:22-alpine
 
 WORKDIR /app
@@ -7,28 +7,21 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV DATA_DIR=/app/data
 
-# Install unzip utility to support zip-based deployment
-RUN apk add --no-cache unzip
+# Copy package manifests first for clean Docker layer caching
+COPY package.json package-lock.json* ./
 
-# Copy package manifests
-COPY package.json ./
-
-# Install runtime dependencies (including tsx, express, react)
+# Install dependencies
 RUN npm install --no-audit --no-fund
 
-# Copy all application files
+# Copy clean source files (.dockerignore excludes backups, node_modules, zips, .env)
 COPY . .
 
-# If any .zip archive is present (e.g. RAAS-DIARY.zip), auto-extract it
-RUN sh -c 'for z in *.zip; do if [ -f "$z" ]; then echo "Extracting $z"; unzip -o "$z" -d /app; rm -f "$z"; fi; done'
+# Build frontend dist if missing
+RUN npm run build
 
-# If dist/index.html is missing, install dev tools and build
-RUN if [ ! -f "dist/index.html" ]; then npm install && npx vite build; fi
+# Ensure /app/data is writable even on non-root platforms (like Hugging Face Spaces UID 1000)
+RUN mkdir -p /app/data && chmod -R 777 /app/data
 
-# Create persistent storage folder for SQLite
-RUN mkdir -p /app/data
+EXPOSE 3000 7860
 
-EXPOSE 3000
-
-# Launch Raa's Diary
-CMD ["npx", "tsx", "server.ts"]
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "server.ts"]

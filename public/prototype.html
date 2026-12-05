@@ -1,0 +1,2454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Raa's Diary — Complete Interactive iOS 26/27 Prototype (iPhone / Android / PC)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.tailwindcss.com';document.head.appendChild(s);"></script>
+  <style>
+    .hidden { display: none; }
+    :root {
+      color-scheme: light dark;
+      --bg-base: #f2f6fb;
+      --surface-card: rgba(255, 255, 255, 0.86);
+      --surface-card-border: rgba(15, 23, 42, 0.08);
+      --text-main: #0a101d;
+      --text-sub: rgba(10, 16, 29, 0.62);
+      --glass-chrome: rgba(255, 255, 255, 0.34);
+      --glass-chrome-border: rgba(255, 255, 255, 0.94);
+      --glass-spec: rgba(255, 255, 255, 0.98);
+      --glass-caustic: rgba(10, 132, 255, 0.18);
+      --popover-chrome: rgba(252, 254, 255, 0.56);
+      --accent: #0a84ff;
+      --accent-fg: #ffffff;
+      --accent-soft: rgba(10, 132, 255, 0.12);
+      --accent-border: rgba(10, 132, 255, 0.30);
+      --blur-px: 22px;
+      --glass-opacity: 0.56;
+      --radius-px: 20px;
+      --font-base: 14px;
+      --font-family-main: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+
+    body {
+      background: #0b111e;
+      color: #f1f5f9;
+      font-family: var(--font-family-main);
+    }
+
+    /* Device Frame Container Ratios */
+    .stage-iphone {
+      width: 375px;
+      height: 812px;
+      border-radius: 46px;
+      border: 6px solid #1e222d;
+      box-shadow: 0 36px 96px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255,255,255,0.16);
+      transition: all 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stage-android {
+      width: 360px;
+      height: 800px;
+      border-radius: 36px;
+      border: 5px solid #23262e;
+      box-shadow: 0 32px 88px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255,255,255,0.12);
+      transition: all 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .stage-pc {
+      width: 100%;
+      max-width: 1280px;
+      height: 800px;
+      border-radius: 22px;
+      border: 2px solid rgba(148, 163, 184, 0.25);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.48);
+      transition: all 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .device-viewport {
+      position: relative;
+      background: var(--bg-base);
+      color: var(--text-main);
+      font-size: var(--font-base);
+      font-family: var(--font-family-main);
+      overflow: hidden;
+      transform: translateZ(0);
+    }
+
+    /* Apple Official iOS 26/27 Layering Rule:
+       - Content Layer cards stay ultra-crisp matte/clean (60fps smooth, zero nested blur hang on mobile!)
+       - Primary Floating Chrome (Floating Tab Bar, Top Navigation Pills, Popovers) receive true Liquid Glass optical lens refraction! */
+    .content-surface {
+      background: var(--surface-card);
+      border: 1px solid var(--surface-card-border);
+      border-radius: var(--radius-px);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.05);
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.28s ease;
+    }
+    .content-surface:active { transform: scale(0.988); }
+
+    .liquid-chrome {
+      position: relative;
+      background: var(--glass-chrome);
+      border: 0.85px solid var(--glass-chrome-border);
+      box-shadow:
+        inset 0 1.5px 0 var(--glass-spec),
+        inset 1px 0 0 rgba(255, 255, 255, 0.28),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+        0 14px 36px rgba(0, 0, 0, 0.16),
+        0 4px 14px var(--glass-caustic);
+      backdrop-filter: blur(var(--blur-px)) saturate(200%);
+      -webkit-backdrop-filter: blur(var(--blur-px)) saturate(200%);
+    }
+
+    .liquid-chrome.with-lens {
+      backdrop-filter: url(#lg-dock-lens) blur(var(--blur-px)) saturate(210%);
+    }
+
+    .liquid-popover {
+      background: var(--popover-chrome);
+      border: 1px solid var(--glass-chrome-border);
+      box-shadow:
+        inset 0 1.5px 0 var(--glass-spec),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.22),
+        0 26px 60px rgba(0, 0, 0, 0.26);
+      backdrop-filter: blur(28px) saturate(215%);
+      -webkit-backdrop-filter: blur(28px) saturate(215%);
+    }
+
+    /* Official Apple iOS 26/27 Tab Bar Shrink-on-Scroll Physics */
+    #mobile-floating-dock {
+      transition:
+        width 0.38s cubic-bezier(0.34, 1.38, 0.64, 1),
+        padding 0.35s ease,
+        transform 0.38s cubic-bezier(0.34, 1.38, 0.64, 1);
+      will-change: transform, width;
+    }
+    #mobile-floating-dock.dock-shrunk {
+      width: auto !important;
+      padding: 6px 14px !important;
+    }
+    #mobile-floating-dock.dock-shrunk .dock-label,
+    #mobile-floating-dock.dock-shrunk .dock-tab-btn:not(.is-active) {
+      display: none;
+    }
+
+    #dock-spring-pill {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 0;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 0.85px solid var(--accent-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68), 0 2px 10px rgba(0,0,0,0.08);
+      pointer-events: none;
+      z-index: 0;
+      will-change: transform, width;
+    }
+
+    /* Dynamic Island Live Activity */
+    #dynamic-island-pill {
+      transition: all 0.42s cubic-bezier(0.34, 1.45, 0.64, 1);
+    }
+
+    .text-sub { color: var(--text-sub); }
+    .accent-fg { color: var(--accent); }
+    .accent-bg { background: var(--accent); color: var(--accent-fg); }
+    .accent-chip { background: var(--accent-soft); border: 0.75px solid var(--accent-border); color: var(--accent); }
+
+    .app-select, .app-input {
+      background: var(--surface-card);
+      color: var(--text-main);
+      border: 1px solid var(--surface-card-border);
+      border-radius: 12px;
+      padding: 6px 10px;
+      font-size: 12px;
+      outline: none;
+    }
+    .app-select:focus, .app-input:focus {
+      border-color: var(--accent);
+    }
+
+    /* Apple "hello" SVG Stroke */
+    @keyframes drawHello {
+      0% { stroke-dashoffset: 680; opacity: 0.2; }
+      100% { stroke-dashoffset: 0; opacity: 1; }
+    }
+    .hello-stroke {
+      stroke-dasharray: 680;
+      stroke-dashoffset: 680;
+      animation: drawHello 1.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes springIn {
+      0% { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.975); }
+      100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    .spring-view { animation: springIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .no-motion .spring-view, .no-motion .spring-popover { animation: none !important; }
+
+    @keyframes popoverIn {
+      0% { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.90); }
+      100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    .spring-popover { transform-origin: top right; animation: popoverIn 0.28s cubic-bezier(0.34, 1.45, 0.64, 1) forwards; }
+
+    /* 6 Diary Paper Themes */
+    .paper-white-ruled {
+      background: #ffffff;
+      background-image:
+        linear-gradient(90deg, transparent 34px, rgba(239, 68, 68, 0.22) 34px, rgba(239, 68, 68, 0.22) 35px, transparent 35px),
+        repeating-linear-gradient(transparent, transparent 25px, rgba(14, 165, 233, 0.16) 25px, rgba(14, 165, 233, 0.16) 26px);
+      background-position: 0 0, 0 12px;
+      color: #1e3a8a;
+    }
+    .paper-cream {
+      background: #faf6eb;
+      background-image:
+        linear-gradient(90deg, transparent 34px, rgba(217, 70, 70, 0.24) 34px, rgba(217, 70, 70, 0.24) 35px, transparent 35px),
+        repeating-linear-gradient(transparent, transparent 25px, rgba(59, 130, 246, 0.15) 25px, rgba(59, 130, 246, 0.15) 26px);
+      background-position: 0 0, 0 12px;
+      color: #172e6e;
+    }
+    .paper-muji {
+      background: #fdfdfd;
+      background-image: radial-gradient(rgba(15, 23, 42, 0.18) 1px, transparent 1px);
+      background-size: 16px 16px;
+      color: #111827;
+    }
+    .paper-obsidian {
+      background: #0b111e;
+      background-image: repeating-linear-gradient(transparent, transparent 25px, rgba(56, 189, 248, 0.14) 25px, rgba(56, 189, 248, 0.14) 26px);
+      background-position: 0 12px;
+      color: #e0f2fe;
+    }
+    .paper-vintage {
+      background: #efe4ce;
+      background-image:
+        linear-gradient(90deg, transparent 34px, rgba(120, 53, 15, 0.22) 34px, rgba(120, 53, 15, 0.22) 35px, transparent 35px),
+        repeating-linear-gradient(transparent, transparent 25px, rgba(120, 53, 15, 0.12) 25px, rgba(120, 53, 15, 0.12) 26px);
+      background-position: 0 0, 0 12px;
+      color: #2c1810;
+    }
+    .paper-plain { background: #ffffff; color: #0f172a; }
+
+    .handwritten-script {
+      font-family: "Bradley Hand", "Segoe Script", "Snell Roundhand", "Apple Chancery", cursive;
+      transform-origin: left center;
+      letter-spacing: 0.012em;
+      outline: none;
+    }
+
+    input[type="range"].glass-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.35);
+      outline: none;
+    }
+    input[type="range"].glass-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2.5px solid var(--accent);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      cursor: pointer;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    @media print {
+      body * { visibility: hidden !important; }
+      #printable-diary-sheet, #printable-diary-sheet * { visibility: visible !important; }
+      #printable-diary-sheet {
+        position: fixed !important; left: 0 !important; top: 0 !important;
+        width: 100% !important; min-height: 100vh !important; border: none !important;
+        box-shadow: none !important; border-radius: 0 !important; padding: 36px 48px !important;
+      }
+    }
+  </style>
+</head>
+<body class="antialiased p-3 sm:p-5">
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">
+    <defs id="lg-defs"></defs>
+  </svg>
+
+  <div class="max-w-7xl mx-auto space-y-4">
+
+    <!-- Outer Simulator Control Deck -->
+    <div class="bg-[#111927] border border-slate-700/70 rounded-2xl p-4 space-y-3 shadow-xl">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <div class="text-[11px] font-bold uppercase tracking-widest text-sky-400">
+            Complete Standalone Interactive App · iPhone / Android / PC + Light White &amp; Dark iOS 26/27 Liquid Glass
+          </div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+            Raa&apos;s Diary — Full Working Prototype (Before Building Real Code)
+          </h1>
+        </div>
+
+        <!-- Device Ratio Switcher -->
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <button onclick="setDevice('iphone')" id="dev-iphone" class="px-3 py-1.5 rounded-xl bg-sky-500 text-slate-950 font-bold cursor-pointer">iPhone X (375×812)</button>
+          <button onclick="setDevice('android')" id="dev-android" class="px-3 py-1.5 rounded-xl border border-slate-600 text-slate-200 font-semibold cursor-pointer">Android (360×800)</button>
+          <button onclick="setDevice('pc')" id="dev-pc" class="px-3 py-1.5 rounded-xl border border-slate-600 text-slate-200 font-semibold cursor-pointer">PC (1280×800)</button>
+          <span id="ratio-badge" class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600/80 text-[11px] font-mono text-sky-300">375×812 · 9:19.5</span>
+          <span class="mx-1 opacity-25">|</span>
+          <button onclick="showHelloSplash()" class="px-3 py-1.5 rounded-xl border border-slate-600 text-slate-200 font-semibold cursor-pointer">Replay Ritual</button>
+          <button onclick="toggleRingTest()" class="px-3 py-1.5 rounded-xl border border-slate-600 text-slate-200 font-semibold cursor-pointer">Island Control Center</button>
+        </div>
+      </div>
+
+      <!-- Theme Switcher & Golden Ratio Flat Logo Picker -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-700/60 text-xs">
+        <div class="lg:col-span-7 flex flex-wrap items-center gap-1.5">
+          <span class="font-bold mr-1 text-slate-300">Themes:</span>
+          <button onclick="applyTheme('whiteFrost')" id="th-whiteFrost" class="px-2.5 py-1 rounded-lg border-2 border-sky-400 text-white font-bold cursor-pointer">White Daylight</button>
+          <button onclick="applyTheme('silverCeramic')" id="th-silverCeramic" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Ceramic Paper Light</button>
+          <button onclick="applyTheme('blueFrost')" id="th-blueFrost" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Clear Blue Frost</button>
+          <button onclick="applyTheme('oceanBlue')" id="th-oceanBlue" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Ocean Blue Dark</button>
+          <button onclick="applyTheme('champagne')" id="th-champagne" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Champagne</button>
+          <button onclick="applyTheme('forest')" id="th-forest" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Forest</button>
+          <button onclick="applyTheme('rosewood')" id="th-rosewood" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer">Rosewood</button>
+        </div>
+
+        <div class="lg:col-span-5 flex flex-wrap items-center gap-2 lg:justify-end">
+          <span class="font-bold text-slate-300">Golden Logos:</span>
+          <button onclick="selectLogo(1)" id="lg-btn-1" class="px-2.5 py-1 rounded-lg border-2 border-sky-400 text-white flex items-center gap-1.5 cursor-pointer font-semibold">
+            <span class="w-4 h-4 inline-flex items-center justify-center" id="lg-prev-1"></span> 01 Crest
+          </button>
+          <button onclick="selectLogo(2)" id="lg-btn-2" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 flex items-center gap-1.5 cursor-pointer font-semibold">
+            <span class="w-4 h-4 inline-flex items-center justify-center" id="lg-prev-2"></span> 02 Nib
+          </button>
+          <button onclick="selectLogo(3)" id="lg-btn-3" class="px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 flex items-center gap-1.5 cursor-pointer font-semibold">
+            <span class="w-4 h-4 inline-flex items-center justify-center" id="lg-prev-3"></span> 03 Arc
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CENTER INTERACTIVE APP STAGE -->
+    <div class="flex justify-center py-2">
+      <div id="device-frame" class="device-viewport stage-iphone flex flex-col">
+        <!-- Crisp Daylight/Oceanic Horizon Canvas (Real light behind floating Liquid Glass!) -->
+        <canvas id="ambient-horizon" width="1200" height="900" class="absolute inset-0 w-full h-full object-cover pointer-events-none z-0"></canvas>
+
+        <!-- Toast Feedback Banner -->
+        <div id="proto-toast" class="hidden absolute top-14 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full liquid-popover text-[11px] font-bold shadow-lg whitespace-nowrap"></div>
+
+        <!-- BESPOKE ORIGINAL LAUNCH RITUAL (NO APPLE COPY) -->
+        <div id="app-hello-splash" onclick="hideHelloSplash()" class="hidden absolute inset-0 z-50 flex flex-col items-center justify-center p-6 text-center cursor-pointer transition-opacity duration-500" style="background: var(--bg-base);">
+          <div class="flex flex-col items-center gap-4">
+            <svg viewBox="0 0 220 72" class="w-52 h-auto overflow-visible" fill="none">
+              <defs>
+                <linearGradient id="hello-ink-grad" x1="0" y1="0" x2="220" y2="0" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="var(--accent)"/>
+                  <stop offset="100%" stop-color="#38bdf8"/>
+                </linearGradient>
+              </defs>
+              <path id="hello-svg-path" class="hello-stroke" d="M22 46 C 52 14, 96 14, 118 38 C 142 62, 178 20, 200 28" stroke="url(#hello-ink-grad)" stroke-width="4" stroke-linecap="round"/>
+            </svg>
+            <div class="flex items-center gap-2.5 mt-1">
+              <div class="brand-logo-slot w-8 h-8 flex items-center justify-center"></div>
+              <span class="text-xl font-bold tracking-tight" id="splash-greeting-text">Good Morning, Raa</span>
+            </div>
+            <div class="text-xs text-sub font-medium">Raa&apos;s Diary · Custom Startup Ritual</div>
+          </div>
+          <div class="absolute bottom-8 text-[10px] tracking-widest uppercase text-sub">Tap anywhere to enter</div>
+        </div>
+
+        <!-- TOP HARDWARE / DYNAMIC ISLAND STATUS BAR -->
+        <div id="top-hardware-bar" class="relative z-30 flex items-center justify-between px-5 pt-2.5 pb-1 text-[11px] font-semibold shrink-0">
+          <span id="live-status-clock">9:41</span>
+          <div id="dynamic-island-pill" onclick="toggleRingTest()" class="h-6 px-3 rounded-full bg-black text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg border border-white/15">
+            <span id="di-dot" class="w-1.5 h-1.5 rounded-full bg-white/30"></span>
+            <span id="di-text" class="text-[10px] font-medium hidden">06:30 AM · Morning Bell Ringing</span>
+            <button id="di-stop-btn" onclick="event.stopPropagation(); stopRingTest()" class="hidden px-2 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold cursor-pointer">Stop</button>
+          </div>
+          <span class="flex items-center gap-1">96%</span>
+        </div>
+
+        <!-- APP MAIN CHROME SHELL -->
+        <div class="relative z-10 flex-1 min-h-0 flex overflow-hidden">
+
+          <!-- DESKTOP PC SIDEBAR -->
+          <aside id="pc-sidebar" class="hidden w-60 shrink-0 h-full liquid-chrome border-r p-4 flex-col justify-between overflow-y-auto no-scrollbar">
+            <div class="space-y-4">
+              <div class="flex items-center gap-2.5 px-2">
+                <div class="brand-logo-slot w-8 h-8 flex items-center justify-center shrink-0"></div>
+                <div>
+                  <div class="font-bold text-sm leading-tight">Raa&apos;s Diary</div>
+                  <div class="text-[10px] text-sub">Personal Life OS</div>
+                </div>
+              </div>
+              <nav class="space-y-0.5 text-xs font-medium" id="pc-nav-list"></nav>
+            </div>
+            <button onclick="openModule('settings')" class="content-surface p-2.5 flex items-center gap-2.5 text-left cursor-pointer">
+              <div class="w-7 h-7 rounded-full accent-chip flex items-center justify-center font-bold text-xs">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold truncate text-xs" id="sidebar-user-name">Raa</div>
+                <div class="text-[10px] text-sub truncate">Cloud Sync Active</div>
+              </div>
+            </button>
+          </aside>
+
+          <!-- WORKSPACE COLUMN -->
+          <div class="flex-1 min-w-0 flex flex-col relative overflow-hidden">
+
+            <!-- Floating Liquid Glass Header Bar -->
+            <header class="px-3 sm:px-5 py-2 flex items-center justify-between gap-2 shrink-0 z-20">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div id="mobile-header-logo" class="brand-logo-slot w-7 h-7 flex items-center justify-center shrink-0"></div>
+                <span id="header-module-title" class="text-base font-bold tracking-tight truncate">Home</span>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="toggleQuickTheme()" title="Switch Light / Dark" class="w-8 h-8 rounded-full liquid-chrome flex items-center justify-center cursor-pointer">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                </button>
+                <button onclick="toggleModulesPopover()" class="px-3 py-1.5 rounded-full liquid-chrome text-[11px] font-semibold flex items-center gap-1 cursor-pointer">
+                  <span>All</span>
+                  <svg class="w-3 h-3 opacity-70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <button onclick="toggleNotifications()" class="w-8 h-8 rounded-full liquid-chrome flex items-center justify-center relative cursor-pointer">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                  <span id="notif-unread-dot" class="w-1.5 h-1.5 rounded-full accent-bg absolute top-1.5 right-1.5"></span>
+                </button>
+              </div>
+            </header>
+
+            <!-- HIGH-TRANSPARENCY LIQUID GLASS POPOVERS -->
+            <div id="modules-popover" class="hidden spring-popover absolute top-14 right-3 w-64 z-40 liquid-popover rounded-3xl p-2.5 space-y-1.5">
+              <div class="flex items-center justify-between px-2 pb-1 border-b border-black/10 dark:border-white/15">
+                <span class="text-[10px] font-bold uppercase tracking-widest text-sub">All 15 Modules</span>
+                <button onclick="toggleModulesPopover()" class="text-[11px] font-bold accent-fg cursor-pointer">Close</button>
+              </div>
+              <div class="grid grid-cols-2 gap-1 text-[11px] font-semibold" id="popover-modules-grid"></div>
+            </div>
+
+            <div id="notif-popover" class="hidden spring-popover absolute top-14 left-3 right-3 sm:left-auto sm:w-80 z-40 liquid-popover rounded-3xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between pb-1.5 border-b border-black/10 dark:border-white/15">
+                <span class="text-xs font-bold">Notifications</span>
+                <button onclick="toggleNotifications()" class="text-[11px] font-bold accent-fg cursor-pointer">Dismiss</button>
+              </div>
+              <div id="notif-popover-list" class="space-y-1.5 max-h-60 overflow-y-auto no-scrollbar"></div>
+            </div>
+
+            <!-- SCROLLABLE CONTENT AREA -->
+            <main id="main-scroll-area" onscroll="handleMainScroll(this)" class="flex-1 overflow-y-auto no-scrollbar px-3 sm:px-5 pt-1 pb-24 space-y-3">
+              <div id="module-stage" class="spring-view space-y-3"></div>
+            </main>
+
+            <!-- OFFICIAL APPLE iOS 26/27 SHRINK-ON-SCROLL FLOATING LIQUID GLASS PILL DOCK -->
+            <div id="mobile-dock-wrapper" class="absolute bottom-2 inset-x-3 z-30 flex flex-col items-center pointer-events-none">
+              <div id="mobile-floating-dock" class="pointer-events-auto liquid-chrome rounded-full p-1 w-full grid grid-cols-5 relative">
+                <div id="dock-spring-pill"></div>
+                <button onclick="openModule('dashboard', 0)" class="dock-tab-btn is-active relative z-10 flex flex-col items-center py-1.5 cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  <span class="dock-label text-[9px] font-semibold mt-0.5">Home</span>
+                </button>
+                <button onclick="openModule('tasks', 1)" class="dock-tab-btn relative z-10 flex flex-col items-center py-1.5 cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                  <span class="dock-label text-[9px] font-medium mt-0.5">Tasks</span>
+                </button>
+                <button onclick="openModule('routine', 2)" class="dock-tab-btn relative z-10 flex flex-col items-center py-1.5 cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+                  <span class="dock-label text-[9px] font-medium mt-0.5">Routine</span>
+                </button>
+                <button onclick="openModule('ai', 3)" class="dock-tab-btn relative z-10 flex flex-col items-center py-1.5 cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                  <span class="dock-label text-[9px] font-medium mt-0.5">AURAA</span>
+                </button>
+                <button onclick="openModule('notes', 4)" class="dock-tab-btn relative z-10 flex flex-col items-center py-1.5 cursor-pointer">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                  <span class="dock-label text-[9px] font-medium mt-0.5">Diary</span>
+                </button>
+              </div>
+              <div id="home-gesture-bar" class="w-28 h-1 rounded-full bg-current opacity-25 mt-2"></div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Inline Quick Creation Modal Inside Device Viewport (Replaces native browser prompt) -->
+        <div id="quick-create-modal" class="hidden absolute inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+          <div class="w-full max-w-sm liquid-popover rounded-3xl p-4 space-y-3" style="color: var(--text-main);">
+            <div class="flex items-center justify-between">
+              <div id="qcm-title" class="text-sm font-bold">New Item</div>
+              <button onclick="closeQuickModal()" class="text-xs font-bold accent-fg cursor-pointer">Cancel</button>
+            </div>
+            <div id="qcm-body" class="space-y-2.5 text-xs"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Handwritten Letter Extractor & Calibration Modal -->
+    <div id="az-sheet-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+      <div class="bg-[#0f172a] text-white border border-slate-700 rounded-3xl max-w-xl w-full p-5 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <div>
+            <div class="text-sm font-bold">Photo-to-Handwriting Engine (Auto Photo &amp; 1-Page Sheet Pro)</div>
+            <div class="text-xs text-slate-400">Upload ANY handwriting photo OR snap the quick A–Z + Gujarati sheet for true glyph calibration</div>
+          </div>
+          <button onclick="document.getElementById('az-sheet-modal').classList.add('hidden')" class="text-xs font-bold text-sky-400 cursor-pointer">Close</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5 text-xs bg-slate-900 p-1 rounded-xl">
+          <button onclick="switchHwTab('auto')" id="hw-tab-auto" class="py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold cursor-pointer">1. Casual Photo Scan</button>
+          <button onclick="switchHwTab('guided')" id="hw-tab-guided" class="py-1.5 rounded-lg text-slate-300 font-semibold cursor-pointer">2. A–Z &amp; ક–જ્ઞ Sheet (Pro)</button>
+        </div>
+
+        <div id="hw-panel-auto" class="space-y-3 text-xs">
+          <div class="p-3.5 rounded-2xl bg-slate-900 border border-slate-700/80 space-y-2">
+            <div class="font-bold text-sky-300">How Casual Photo Calibration Works:</div>
+            <div class="text-slate-300 leading-relaxed">Upload a photo of your real notebook. Canvas extracts your exact <strong>pen ink color</strong>, <strong>slant angle</strong>, and <strong>stroke thickness</strong>, saves a permanent preview thumbnail in your profile, and keeps your voice diary ready to edit and print.</div>
+            <div id="hw-auto-preview-box" class="flex items-center gap-3 pt-1">
+              <div class="w-16 h-12 rounded-lg bg-white border border-slate-600 flex items-center justify-center overflow-hidden">
+                <img id="hw-uploaded-img-preview" class="hidden w-full h-full object-cover" alt="Uploaded handwriting preview" />
+                <span id="hw-uploaded-placeholder" class="text-[10px] text-slate-500">Preview</span>
+              </div>
+              <div class="text-[11px] text-slate-300">
+                Current Slant: <span id="hw-slant-readout" class="font-bold text-sky-400">-5°</span> · Ink saved permanently
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between mb-1"><span>Natural Slant Angle</span><span id="hw-slant-lbl" class="text-sky-400 font-mono">-5°</span></div>
+            <input type="range" min="-14" max="12" value="-5" class="glass-range" oninput="updateSlantAngle(this.value)" />
+          </div>
+        </div>
+
+        <div id="hw-panel-guided" class="hidden space-y-3 text-xs">
+          <div class="p-4 rounded-2xl bg-white text-slate-900 border border-slate-200 space-y-2 text-center">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">1-Photo Pro Sheet Template (English + Gujarati)</div>
+            <div id="hw-guided-grid" class="grid grid-cols-8 gap-1.5 text-xs font-mono pt-1"></div>
+            <div class="text-[10px] text-slate-500 pt-1">Write inside each box on plain white paper, snap 1 photo, and upload to extract bitmap glyphs with multi-variant stroke jitter.</div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 text-xs">
+          <label class="flex-1 py-2.5 rounded-xl bg-sky-500 text-slate-950 font-bold text-center cursor-pointer">
+            Upload My Handwriting Photo
+            <input type="file" accept="image/*" class="hidden" onchange="handleRealHandwritingPhoto(event)" />
+          </label>
+          <button onclick="document.getElementById('az-sheet-modal').classList.add('hidden')" class="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-200 font-semibold cursor-pointer">Done</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    /* ================= HELPER UTILITIES ================= */
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('proto-toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+    }
+
+    /* ================= STATE ENGINE ================= */
+    const MODULES = [
+      { id: 'dashboard', label: 'Home' },
+      { id: 'routine', label: 'Routine' },
+      { id: 'tasks', label: 'Tasks' },
+      { id: 'alarms', label: 'Alarms' },
+      { id: 'notes', label: 'Diary & Ink' },
+      { id: 'ai', label: 'AURAA AI' },
+      { id: 'calendar', label: 'Calendar' },
+      { id: 'trackers', label: 'Trackers' },
+      { id: 'goals', label: 'Goals & Habits' },
+      { id: 'focus', label: 'Focus Mode' },
+      { id: 'study', label: 'Study' },
+      { id: 'work', label: 'Work' },
+      { id: 'analytics', label: 'Analytics' },
+      { id: 'history', label: 'History' },
+      { id: 'settings', label: 'Settings' },
+    ];
+
+    const THEMES = {
+      whiteFrost: {
+        name: 'White Daylight Glass', isLight: true,
+        bg: '#f2f6fb', card: 'rgba(255, 255, 255, 0.88)', cardBorder: 'rgba(15, 23, 42, 0.08)',
+        text: '#0a101d', sub: 'rgba(10, 16, 29, 0.62)',
+        chromeRgb: '255, 255, 255', chromeBorder: 'rgba(255, 255, 255, 0.96)', spec: '#ffffff',
+        popover: 'rgba(252, 254, 255, 0.78)', accent: '#0a84ff', accentFg: '#ffffff',
+        soft: 'rgba(10, 132, 255, 0.12)', aBorder: 'rgba(10, 132, 255, 0.30)',
+        skyTop: '#ffffff', skyMid: '#dde9f8', horizonGlow: 'rgba(56, 189, 248, 0.24)'
+      },
+      silverCeramic: {
+        name: 'Ceramic Paper Light', isLight: true,
+        bg: '#f5f4f0', card: 'rgba(255, 255, 255, 0.90)', cardBorder: 'rgba(28, 25, 23, 0.08)',
+        text: '#1c1917', sub: 'rgba(28, 25, 23, 0.58)',
+        chromeRgb: '252, 250, 246', chromeBorder: 'rgba(255, 255, 255, 0.94)', spec: '#ffffff',
+        popover: 'rgba(252, 250, 246, 0.80)', accent: '#2563eb', accentFg: '#ffffff',
+        soft: 'rgba(37, 99, 235, 0.11)', aBorder: 'rgba(37, 99, 235, 0.28)',
+        skyTop: '#faf9f5', skyMid: '#e7e4dc', horizonGlow: 'rgba(99, 102, 241, 0.14)'
+      },
+      blueFrost: {
+        name: 'Clear Blue Frost', isLight: true,
+        bg: '#d9eaf8', card: 'rgba(255, 255, 255, 0.78)', cardBorder: 'rgba(255, 255, 255, 0.92)',
+        text: '#071526', sub: 'rgba(7, 21, 38, 0.64)',
+        chromeRgb: '235, 246, 255', chromeBorder: 'rgba(255, 255, 255, 0.94)', spec: '#ffffff',
+        popover: 'rgba(235, 246, 255, 0.70)', accent: '#0284c7', accentFg: '#ffffff',
+        soft: 'rgba(2, 132, 199, 0.15)', aBorder: 'rgba(2, 132, 199, 0.34)',
+        skyTop: '#edf6ff', skyMid: '#aad0f2', horizonGlow: 'rgba(14, 165, 233, 0.36)'
+      },
+      oceanBlue: {
+        name: 'Ocean Blue Dark', isLight: false,
+        bg: '#040a16', card: 'rgba(14, 24, 42, 0.78)', cardBorder: 'rgba(255, 255, 255, 0.10)',
+        text: '#f2f7ff', sub: 'rgba(242, 247, 255, 0.62)',
+        chromeRgb: '16, 34, 62', chromeBorder: 'rgba(255, 255, 255, 0.26)', spec: 'rgba(255, 255, 255, 0.55)',
+        popover: 'rgba(16, 34, 62, 0.62)', accent: '#38bdf8', accentFg: '#031120',
+        soft: 'rgba(56, 189, 248, 0.18)', aBorder: 'rgba(56, 189, 248, 0.40)',
+        skyTop: '#040914', skyMid: '#0e294b', horizonGlow: 'rgba(56, 189, 248, 0.32)'
+      },
+      champagne: {
+        name: 'Champagne Obsidian', isLight: false,
+        bg: '#080706', card: 'rgba(22, 20, 18, 0.80)', cardBorder: 'rgba(255, 255, 255, 0.10)',
+        text: '#f8f4eb', sub: 'rgba(248, 244, 235, 0.60)',
+        chromeRgb: '28, 24, 20', chromeBorder: 'rgba(255, 255, 255, 0.24)', spec: 'rgba(255, 255, 255, 0.45)',
+        popover: 'rgba(28, 24, 20, 0.64)', accent: '#e2b872', accentFg: '#090806',
+        soft: 'rgba(226, 184, 114, 0.16)', aBorder: 'rgba(226, 184, 114, 0.36)',
+        skyTop: '#070606', skyMid: '#1d140d', horizonGlow: 'rgba(226, 184, 114, 0.26)'
+      },
+      forest: {
+        name: 'Forest Jade', isLight: false,
+        bg: '#050a08', card: 'rgba(12, 24, 19, 0.78)', cardBorder: 'rgba(255, 255, 255, 0.10)',
+        text: '#eef8f4', sub: 'rgba(238, 248, 244, 0.60)',
+        chromeRgb: '14, 30, 24', chromeBorder: 'rgba(255, 255, 255, 0.24)', spec: 'rgba(255, 255, 255, 0.45)',
+        popover: 'rgba(14, 30, 24, 0.62)', accent: '#34d399', accentFg: '#032014',
+        soft: 'rgba(52, 211, 153, 0.16)', aBorder: 'rgba(52, 211, 153, 0.36)',
+        skyTop: '#050a08', skyMid: '#0d261d', horizonGlow: 'rgba(52, 211, 153, 0.25)'
+      },
+      rosewood: {
+        name: 'Rosewood Ember', isLight: false,
+        bg: '#0a0607', card: 'rgba(26, 16, 19, 0.80)', cardBorder: 'rgba(255, 255, 255, 0.10)',
+        text: '#fbf2f2', sub: 'rgba(251, 242, 242, 0.60)',
+        chromeRgb: '30, 18, 22', chromeBorder: 'rgba(255, 255, 255, 0.24)', spec: 'rgba(255, 255, 255, 0.45)',
+        popover: 'rgba(30, 18, 22, 0.62)', accent: '#f08c7d', accentFg: '#1b0706',
+        soft: 'rgba(240, 140, 125, 0.16)', aBorder: 'rgba(240, 140, 125, 0.36)',
+        skyTop: '#090506', skyMid: '#241116', horizonGlow: 'rgba(240, 140, 125, 0.24)'
+      }
+    };
+
+    const ACCENT_PRESETS = ['#0a84ff', '#6b9cff', '#a78bfa', '#38bdf8', '#55d6a5', '#f5bb68', '#f43f5e', '#ec4899', '#f97316'];
+
+    const state = {
+      device: 'iphone',
+      theme: 'whiteFrost',
+      themeMode: 'light',
+      customAccent: '',
+      logoId: 1,
+      activeModule: 'dashboard',
+      settingsTab: 'Appearance',
+      userName: 'Raa',
+      diaryPin: localStorage.getItem('raa_proto_pin') || '1234',
+      waterMl: 1500,
+      waterGoal: 2500,
+      sleepHours: 7.5,
+      steps: 6840,
+      mood: 'Focused',
+      taskFilter: 'All',
+      routineFilter: 'All',
+      calendarDay: 26,
+      historyFilter: 'All',
+      tasks: [
+        { id: 1, title: 'Bank Documentation Visit', time: 'Tomorrow 10:00 AM', dayType: 'Upcoming', priority: 'High', category: 'Personal', done: false },
+        { id: 2, title: 'Economics Chapter 4 Notes', time: 'Today 09:00 PM', dayType: 'Today', priority: 'Medium', category: 'Study', done: false },
+        { id: 3, title: 'Morning Walk & Sunlight', time: 'Today 06:30 AM', dayType: 'Today', priority: 'High', category: 'Health', done: true },
+        { id: 4, title: 'Quarterly Insurance Renewal Check', time: 'Yesterday', dayType: 'Overdue', priority: 'High', category: 'Personal', done: false }
+      ],
+      alarms: [
+        { id: 1, title: 'Morning Wakeup Bell', time: '06:30 AM', repeat: 'Daily', tone: 'Crystal Chime', enabled: true },
+        { id: 2, title: 'Hydration Reminder', time: 'Every 90m', repeat: '08 AM - 10 PM', tone: 'Soft Marimba', enabled: true }
+      ],
+      routines: [
+        { id: 1, title: 'Morning Sunlight & Water', range: '06:30 AM - 07:15 AM', period: 'AM', done: true },
+        { id: 2, title: 'Deep Focus Study Block', range: '09:00 AM - 11:30 AM', period: 'AM', done: true },
+        { id: 3, title: 'Night Reading & Handwriting Diary', range: '09:30 PM - 10:15 PM', period: 'Night', done: false }
+      ],
+      calendarEvents: [
+        { id: 1, day: 26, title: 'Economics Lecture Notes', time: '09:00 PM', category: 'Study' },
+        { id: 2, day: 27, title: 'Bank Documentation Visit', time: '10:00 AM', category: 'Personal' },
+        { id: 3, day: 28, title: 'Weekly Life OS Review', time: '08:00 PM', category: 'Goal' }
+      ],
+      goals: [
+        { id: 1, title: '10 Pages Handwriting Diary', streak: 14, doneToday: true, target: 'Daily' },
+        { id: 2, title: '2,500 ml Pure Hydration', streak: 9, doneToday: false, target: 'Daily' },
+        { id: 3, title: '2h Deep Uninterrupted Study', streak: 6, doneToday: true, target: 'Weekdays' },
+        { id: 4, title: 'Morning Walk 5,000+ Steps', streak: 18, doneToday: true, target: 'Daily' }
+      ],
+      studySubjects: [
+        { id: 1, name: 'Macro Economics', progress: 74, hours: 12.5, nextTopic: 'Fiscal Policy Ch. 4' },
+        { id: 2, name: 'Financial Accounting', progress: 62, hours: 9.0, nextTopic: 'Cash Flow Statements' },
+        { id: 3, name: 'Python & AI Automation', progress: 88, hours: 16.0, nextTopic: 'Voice Embeddings' }
+      ],
+      workItems: [
+        { id: 1, title: 'Raa\'s Diary UI Spec Sign-Off', client: 'Personal Product', status: 'In Progress', due: 'Today' },
+        { id: 2, title: 'Invoice & Client Follow-Up', client: 'Accounts', status: 'Pending', due: 'Tomorrow' },
+        { id: 3, title: 'Cloud Sync Architecture Plan', client: 'Backend', status: 'Completed', due: 'Yesterday' }
+      ],
+      historyLog: [
+        { id: 1, type: 'Routine', label: 'Completed Morning Sunlight & Water', time: '07:15 AM' },
+        { id: 2, type: 'Water', label: 'Logged +500 ml hydration', time: '09:40 AM' },
+        { id: 3, type: 'Tasks', label: 'Completed Morning Walk & Sunlight', time: '07:05 AM' },
+        { id: 4, type: 'Diary', label: 'Updated handwriting profile settings', time: '10:15 AM' }
+      ],
+      aiMessages: [],
+      aiMemory: [
+        'Prefers iOS 27 White Daylight & Ocean Blue Liquid Glass',
+        'Targets 2,500 ml daily water intake',
+        'Prefers friendly Gujarati + English operator replies'
+      ],
+      handwriting: {
+        profileName: localStorage.getItem('raa_proto_hw_name') || 'My_Handwriting_v1.jpg',
+        profileThumb: localStorage.getItem('raa_proto_hw_thumb') || '',
+        inkColor: localStorage.getItem('raa_proto_hw_ink') || '#1e3a8a',
+        slantDeg: Number(localStorage.getItem('raa_proto_hw_slant') || '-5'),
+        paperStyle: 'paper-white-ruled',
+        diaryHtml: localStorage.getItem('raa_proto_diary_html') ||
+          '<p>Tap anywhere on this notebook sheet to type manually in your handwriting, OR tap the compact Mic icon below to speak live.</p><p>Your uploaded handwriting photo profile remains saved across sessions!</p>',
+        fontSize: 16
+      },
+      settings: {
+        language: 'gu-en',
+        timezone: 'Asia/Kolkata',
+        dateFormat: 'MMM D, YYYY',
+        timeFormat: '12h',
+        weekStartsOn: '1',
+        startupModule: 'dashboard',
+        aiModel: 'gemini-4-hydrogen',
+        aiResponseStyle: 'practical',
+        notificationsEnabled: true,
+        glassOpacity: 0.54,
+        blur: 22,
+        radius: 20,
+        fontSize: 14,
+        typography: 'vision',
+        smooth60fps: true,
+        reducedMotion: false,
+        opticalLens: true
+      },
+      focusMinutes: 25,
+      focusSeconds: 1500,
+      focusRunning: false,
+      focusCompleted: 2,
+      ringing: false
+    };
+
+    /* ================= INLINE LIQUID-GLASS LENS FILTER (INSPIRED BY liquid-glass.js) ================= */
+    function renderLiquidLensFilter() {
+      const defs = document.getElementById('lg-defs');
+      if (!defs) return;
+      const w = 320, h = 60, bezel = 14;
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      const img = ctx.createImageData(w, h);
+      const d = img.data;
+      const r = h / 2;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const cx = Math.max(r, Math.min(w - r, x));
+          const cy = r;
+          const dx = x - cx, dy = y - cy;
+          const distToEdge = r - Math.hypot(dx, dy);
+          let gx = 0, gy = 0;
+          if (distToEdge >= 0 && distToEdge < bezel) {
+            const norm = 1 - distToEdge / bezel;
+            const len = Math.hypot(dx, dy) || 1;
+            const bend = Math.sin(norm * Math.PI * 0.5) * 0.65;
+            gx = (dx / len) * bend;
+            gy = (dy / len) * bend;
+          }
+          const idx = (y * w + x) * 4;
+          d[idx] = Math.round(128 + gx * 127);
+          d[idx + 1] = Math.round(128 + gy * 127);
+          d[idx + 2] = 128;
+          d[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const mapUrl = canvas.toDataURL('image/png');
+      defs.innerHTML = `
+        <filter id="lg-dock-lens" x="-5%" y="-15%" width="110%" height="130%" color-interpolation-filters="sRGB">
+          <feImage href="${mapUrl}" result="dispMap" preserveAspectRatio="none"/>
+          <feDisplacementMap in="SourceGraphic" in2="dispMap" scale="20" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+      `;
+
+      const isChromiumDesktop = /Chrome|Edg/.test(navigator.userAgent) && !/Mobile|Android|iPhone|iPad/.test(navigator.userAgent);
+      document.querySelectorAll('.liquid-chrome').forEach(el => {
+        el.classList.toggle('with-lens', Boolean(state.settings.opticalLens && isChromiumDesktop));
+      });
+    }
+
+    /* ================= GOLDEN-RATIO FLAT LOGOS (ZERO R, ZERO LIQUID GLASS ON LOGO) ================= */
+    function getGoldenLogoSvg(id, size, isLight, accent) {
+      const ink = isLight ? '#0a101d' : '#ffffff';
+      if (id === 1) {
+        // 01: Golden Sanctuary Crest (Precision balanced interlocking crescent apertures)
+        return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
+          <path d="M16 4C9.373 4 4 9.373 4 16C4 22.627 9.373 28 16 28V22.5C12.41 22.5 9.5 19.59 9.5 16C9.5 12.41 12.41 9.5 16 9.5V4Z" fill="${ink}"/>
+          <path d="M16 28C22.627 28 28 22.627 28 16C28 9.373 22.627 4 16 4V9.5C19.59 9.5 22.5 12.41 22.5 16C22.5 19.59 19.59 22.5 16 22.5V28Z" fill="${accent}"/>
+          <circle cx="16" cy="16" r="2.4" fill="${ink}"/>
+        </svg>`;
+      }
+      if (id === 2) {
+        // 02: Swiss Minimalist Nib & Ink (Single flat chamfered nib silhouette + ink meridian)
+        return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
+          <path d="M16 3.5L25 14.2C25.6 14.9 25.7 15.9 25.2 16.7L21 26.5H11L6.8 16.7C6.3 15.9 6.4 14.9 7 14.2L16 3.5Z" fill="${ink}"/>
+          <path d="M16 3.5V15.5" stroke="${isLight ? '#ffffff' : '#0a101d'}" stroke-width="2.1" stroke-linecap="round"/>
+          <circle cx="16" cy="17.2" r="2.3" fill="${accent}"/>
+        </svg>`;
+      }
+      // 03: Horizon Page Arc Stack (3 Precision Golden-Ratio Parallel Ribbons)
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
+        <path d="M5.5 10.5C10.5 7 15.5 7 26.5 10.5" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>
+        <path d="M5.5 16.8C10.5 13.3 15.5 13.3 26.5 16.8" stroke="${accent}" stroke-width="3" stroke-linecap="round"/>
+        <path d="M9.5 23C13 20.5 16.5 20.5 22.5 23" stroke="${ink}" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/>
+      </svg>`;
+    }
+
+    function selectLogo(id) {
+      state.logoId = id;
+      const t = THEMES[state.theme];
+      const activeAccent = state.customAccent || t.accent;
+      document.querySelectorAll('.brand-logo-slot').forEach(el => {
+        el.innerHTML = getGoldenLogoSvg(id, 28, t.isLight, activeAccent);
+      });
+      [1,2,3].forEach(i => {
+        const b = document.getElementById('lg-btn-' + i);
+        if (b) b.className = i === id
+          ? 'px-2.5 py-1 rounded-lg border-2 border-sky-400 text-white flex items-center gap-1.5 cursor-pointer font-semibold'
+          : 'px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 flex items-center gap-1.5 cursor-pointer font-semibold hover:text-white';
+        const p = document.getElementById('lg-prev-' + i);
+        if (p) p.innerHTML = getGoldenLogoSvg(i, 16, false, '#38bdf8');
+      });
+    }
+
+    /* ================= HORIZON CANVAS BACKDROP ================= */
+    function drawHorizonCanvas() {
+      const c = document.getElementById('ambient-horizon');
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      const t = THEMES[state.theme];
+
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, t.skyTop);
+      sky.addColorStop(0.5, t.skyMid);
+      sky.addColorStop(1, t.bg);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      const g = ctx.createRadialGradient(w * 0.55, h * 0.35, 30, w * 0.55, h * 0.35, 480);
+      g.addColorStop(0, t.horizonGlow);
+      g.addColorStop(1, 'transparent');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.72);
+      ctx.quadraticCurveTo(w * 0.3, h * 0.62, w * 0.65, h * 0.72);
+      ctx.quadraticCurveTo(w * 0.85, h * 0.78, w, h * 0.66);
+      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+      ctx.fillStyle = t.isLight ? 'rgba(148, 184, 224, 0.25)' : 'rgba(4, 10, 22, 0.55)';
+      ctx.fill();
+    }
+
+    /* ================= APPLY THEME, ACCENT & TYPOGRAPHY ================= */
+    function applyTheme(key) {
+      state.theme = key;
+      const t = THEMES[key];
+      state.themeMode = t.isLight ? 'light' : 'dark';
+      const r = document.documentElement.style;
+      const accent = state.customAccent || t.accent;
+      r.setProperty('--bg-base', t.bg);
+      r.setProperty('--surface-card', t.card);
+      r.setProperty('--surface-card-border', t.cardBorder);
+      r.setProperty('--text-main', t.text);
+      r.setProperty('--text-sub', t.sub);
+      r.setProperty('--glass-chrome', `rgba(${t.chromeRgb}, ${state.settings.glassOpacity})`);
+      r.setProperty('--glass-chrome-border', t.chromeBorder);
+      r.setProperty('--glass-spec', t.spec);
+      r.setProperty('--popover-chrome', t.popover);
+      r.setProperty('--accent', accent);
+      r.setProperty('--accent-fg', t.accentFg);
+      r.setProperty('--accent-soft', t.soft);
+      r.setProperty('--accent-border', t.aBorder);
+
+      const fontMap = {
+        vision: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif',
+        editorial: '"Georgia", "Times New Roman", serif',
+        classic: '"Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif'
+      };
+      r.setProperty('--font-family-main', fontMap[state.settings.typography] || fontMap.vision);
+      r.setProperty('--blur-px', state.settings.blur + 'px');
+      r.setProperty('--radius-px', state.settings.radius + 'px');
+      r.setProperty('--font-base', state.settings.fontSize + 'px');
+
+      document.getElementById('device-frame').classList.toggle('no-motion', state.settings.reducedMotion);
+
+      Object.keys(THEMES).forEach(k => {
+        const el = document.getElementById('th-' + k);
+        if (el) el.className = k === key
+          ? 'px-2.5 py-1 rounded-lg border-2 border-sky-400 text-white font-bold cursor-pointer'
+          : 'px-2.5 py-1 rounded-lg border border-slate-600 text-slate-300 font-medium cursor-pointer hover:text-white';
+      });
+      drawHorizonCanvas();
+      selectLogo(state.logoId);
+      renderLiquidLensFilter();
+      if (state.activeModule === 'settings') renderCurrentModule();
+    }
+
+    function setThemeMode(mode) {
+      state.themeMode = mode;
+      if (mode === 'light') applyTheme('whiteFrost');
+      else if (mode === 'dark') applyTheme('oceanBlue');
+      else {
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        applyTheme(prefersDark ? 'oceanBlue' : 'whiteFrost');
+      }
+    }
+
+    function setCustomAccent(hex) {
+      state.customAccent = hex;
+      document.documentElement.style.setProperty('--accent', hex);
+      selectLogo(state.logoId);
+      renderCurrentModule();
+    }
+
+    function toggleQuickTheme() {
+      applyTheme(THEMES[state.theme].isLight ? 'oceanBlue' : 'whiteFrost');
+    }
+
+    function setDevice(mode) {
+      state.device = mode;
+      const frame = document.getElementById('device-frame');
+      const pcSidebar = document.getElementById('pc-sidebar');
+      const dockWrap = document.getElementById('mobile-dock-wrapper');
+      const hwBar = document.getElementById('top-hardware-bar');
+      const mobileLogo = document.getElementById('mobile-header-logo');
+
+      frame.classList.remove('stage-iphone', 'stage-android', 'stage-pc');
+      frame.classList.add('stage-' + mode);
+
+      ['iphone', 'android', 'pc'].forEach(d => {
+        document.getElementById('dev-' + d).className = d === mode
+          ? 'px-3 py-1.5 rounded-xl bg-sky-500 text-slate-950 font-bold cursor-pointer'
+          : 'px-3 py-1.5 rounded-xl border border-slate-600 text-slate-200 font-semibold cursor-pointer';
+      });
+
+      const badge = document.getElementById('ratio-badge');
+      if (badge) {
+        badge.textContent = mode === 'iphone' ? '375×812 · iPhone X' : mode === 'android' ? '360×800 · Android' : '1280×800 · PC 16:10';
+      }
+
+      if (mode === 'pc') {
+        pcSidebar.classList.remove('hidden'); pcSidebar.classList.add('flex');
+        dockWrap.classList.add('hidden');
+        hwBar.classList.add('hidden');
+        mobileLogo.classList.add('hidden');
+      } else {
+        pcSidebar.classList.add('hidden'); pcSidebar.classList.remove('flex');
+        dockWrap.classList.remove('hidden');
+        hwBar.classList.remove('hidden');
+        mobileLogo.classList.remove('hidden');
+        const di = document.getElementById('dynamic-island-pill');
+        di.style.borderRadius = '999px';
+        di.style.width = mode === 'android' ? '22px' : 'auto';
+        if (mode === 'android' && !state.ringing) {
+          document.getElementById('di-dot').classList.add('hidden');
+          di.className = 'w-4 h-4 rounded-full bg-black border border-white/15 cursor-pointer';
+        } else if (!state.ringing) {
+          document.getElementById('di-dot').classList.remove('hidden');
+          di.className = 'h-6 px-3 rounded-full bg-black text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg border border-white/15';
+        }
+        setTimeout(() => updateDockSpring(getDockIndex(state.activeModule), true), 60);
+      }
+      renderPcSidebar();
+    }
+
+    /* ================= iOS 26/27 TAB-BAR SHRINK ON SCROLL + SPRING PILL ================= */
+    let lastScrollTop = 0;
+    function handleMainScroll(el) {
+      if (state.device === 'pc') return;
+      const st = el.scrollTop;
+      const dock = document.getElementById('mobile-floating-dock');
+      if (st > lastScrollTop && st > 40) {
+        dock.classList.add('dock-shrunk');
+      } else if (st < lastScrollTop - 8 || st < 20) {
+        dock.classList.remove('dock-shrunk');
+        setTimeout(() => updateDockSpring(getDockIndex(state.activeModule), true), 40);
+      }
+      lastScrollTop = Math.max(0, st);
+    }
+
+    function getDockIndex(modId) {
+      const idx = ['dashboard', 'tasks', 'routine', 'ai', 'notes'].indexOf(modId);
+      return idx >= 0 ? idx : 0;
+    }
+
+    let spX = 0, spV = 0, spT = 0, spRaf = 0;
+    function updateDockSpring(index, immediate = false) {
+      const dock = document.getElementById('mobile-floating-dock');
+      const pill = document.getElementById('dock-spring-pill');
+      if (!dock || !pill || dock.classList.contains('dock-shrunk')) return;
+      const btns = dock.querySelectorAll('.dock-tab-btn');
+      btns.forEach((b, i) => b.classList.toggle('is-active', i === index));
+      const colW = (dock.clientWidth - 8) / 5;
+      if (colW < 10) return;
+      pill.style.width = `${colW}px`;
+      spT = 4 + index * colW;
+      if (immediate || state.settings.reducedMotion) {
+        spX = spT; spV = 0;
+        pill.style.transform = `translate3d(${spX}px, 0, 0) scaleX(1)`;
+        return;
+      }
+      if (!spRaf) {
+        let last = performance.now();
+        function tick(now) {
+          const dt = Math.min(0.03, (now - last) / 1000 || 0.016); last = now;
+          const f = -460 * (spX - spT) - 28 * spV;
+          spV += f * dt; spX += spV * dt;
+          const squish = Math.min(1.18, 1 + Math.abs(spV) * 0.00028);
+          pill.style.transform = `translate3d(${spX.toFixed(1)}px, 0, 0) scaleX(${squish.toFixed(3)})`;
+          if (Math.abs(spV) < 0.3 && Math.abs(spX - spT) < 0.3) {
+            spX = spT; spV = 0; spRaf = 0;
+            pill.style.transform = `translate3d(${spT.toFixed(1)}px, 0, 0) scaleX(1)`;
+            return;
+          }
+          spRaf = requestAnimationFrame(tick);
+        }
+        spRaf = requestAnimationFrame(tick);
+      }
+    }
+
+    /* ================= SIDEBAR, POPOVER & ACTIONS ================= */
+    function renderPcSidebar() {
+      const nav = document.getElementById('pc-nav-list');
+      if (!nav) return;
+      nav.innerHTML = MODULES.map(m => `
+        <button onclick="openModule('${m.id}')" class="w-full text-left px-3 py-2 rounded-xl flex items-center justify-between cursor-pointer transition ${state.activeModule === m.id ? 'accent-chip font-bold' : 'hover:bg-black/5 dark:hover:bg-white/10'}">
+          <span>${m.label}</span>
+          ${state.activeModule === m.id ? '<span class="w-1.5 h-1.5 rounded-full accent-bg"></span>' : ''}
+        </button>
+      `).join('');
+    }
+
+    function renderPopoverModules() {
+      const grid = document.getElementById('popover-modules-grid');
+      if (!grid) return;
+      grid.innerHTML = MODULES.map(m => `
+        <button onclick="openModule('${m.id}'); toggleModulesPopover()" class="px-2.5 py-2 rounded-2xl text-left hover:bg-black/10 dark:hover:bg-white/20 cursor-pointer flex items-center gap-1.5 ${state.activeModule === m.id ? 'accent-chip font-bold' : ''}">
+          <span class="w-1.5 h-1.5 rounded-full accent-bg shrink-0"></span>
+          <span class="truncate">${m.label}</span>
+        </button>
+      `).join('');
+    }
+
+    function renderNotificationsPopover() {
+      const list = document.getElementById('notif-popover-list');
+      if (!list) return;
+      const pending = state.tasks.filter(t => !t.done).slice(0, 2);
+      const alarms = state.alarms.filter(a => a.enabled).slice(0, 2);
+      list.innerHTML = `
+        ${alarms.map(a => `
+          <div class="content-surface p-2.5 flex justify-between items-center text-[11px]">
+            <div><div class="font-semibold">${escapeHtml(a.title)} · ${escapeHtml(a.time)}</div><div class="text-[10px] text-sub">${escapeHtml(a.repeat)} · ${escapeHtml(a.tone)}</div></div>
+            <span class="text-[10px] font-bold accent-fg">Active</span>
+          </div>
+        `).join('')}
+        ${pending.map(t => `
+          <div class="content-surface p-2.5 flex justify-between items-center text-[11px]">
+            <div class="min-w-0 pr-2"><div class="font-semibold truncate">${escapeHtml(t.title)}</div><div class="text-[10px] text-sub">${escapeHtml(t.time)}</div></div>
+            <button onclick="openModule('tasks'); toggleNotifications()" class="text-[10px] font-bold underline cursor-pointer shrink-0">Open</button>
+          </div>
+        `).join('')}
+        <div class="content-surface p-2.5 flex justify-between items-center text-[11px]">
+          <div><div class="font-semibold">Hydration Coach</div><div class="text-[10px] text-sub">${Math.max(0, state.waterGoal - state.waterMl)} ml left today</div></div>
+          <button onclick="logWater(250); toggleNotifications()" class="px-2 py-0.5 rounded-full accent-chip text-[10px] font-bold cursor-pointer">+250ml</button>
+        </div>
+      `;
+    }
+
+    function openModule(id, dockIdx) {
+      state.activeModule = id;
+      const meta = MODULES.find(m => m.id === id);
+      document.getElementById('header-module-title').textContent = meta ? meta.label : "Raa's Diary";
+      document.getElementById('mobile-floating-dock').classList.remove('dock-shrunk');
+      document.getElementById('main-scroll-area').scrollTop = 0;
+      const idx = dockIdx !== undefined ? dockIdx : getDockIndex(id);
+      updateDockSpring(idx, false);
+      renderPcSidebar();
+      renderPopoverModules();
+      renderCurrentModule();
+    }
+
+    function toggleModulesPopover() {
+      document.getElementById('notif-popover').classList.add('hidden');
+      renderPopoverModules();
+      document.getElementById('modules-popover').classList.toggle('hidden');
+    }
+
+    function toggleNotifications() {
+      document.getElementById('modules-popover').classList.add('hidden');
+      renderNotificationsPopover();
+      document.getElementById('notif-popover').classList.toggle('hidden');
+    }
+
+    function logHistory(type, label) {
+      const now = new Date();
+      const tStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      state.historyLog.unshift({ id: Date.now(), type, label, time: tStr });
+    }
+
+    function logWater(ml) {
+      state.waterMl = Math.max(0, Math.min(5000, state.waterMl + ml));
+      logHistory('Water', `${ml > 0 ? '+' : ''}${ml} ml water updated (${state.waterMl} ml)`);
+      renderCurrentModule();
+      showToast(`Hydration: ${state.waterMl} ml`);
+    }
+
+    function toggleTask(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (t) {
+        t.done = !t.done;
+        logHistory('Tasks', `${t.done ? 'Completed' : 'Reopened'}: ${t.title}`);
+      }
+      renderCurrentModule();
+    }
+
+    function deleteTask(id) {
+      state.tasks = state.tasks.filter(x => x.id !== id);
+      renderCurrentModule();
+      showToast('Task removed');
+    }
+
+    function toggleRoutine(id) {
+      const r = state.routines.find(x => x.id === id);
+      if (r) {
+        r.done = !r.done;
+        logHistory('Routine', `${r.done ? 'Completed' : 'Reset'} routine: ${r.title}`);
+      }
+      renderCurrentModule();
+    }
+
+    function toggleAlarm(id) {
+      const a = state.alarms.find(x => x.id === id);
+      if (a) a.enabled = !a.enabled;
+      renderCurrentModule();
+    }
+
+    function toggleGoal(id) {
+      const g = state.goals.find(x => x.id === id);
+      if (g) {
+        g.doneToday = !g.doneToday;
+        g.streak += g.doneToday ? 1 : -1;
+        logHistory('Goals', `${g.doneToday ? 'Checked' : 'Unchecked'} habit: ${g.title}`);
+      }
+      renderCurrentModule();
+    }
+
+    /* ================= QUICK CREATE MODAL ================= */
+    function closeQuickModal() {
+      document.getElementById('quick-create-modal').classList.add('hidden');
+    }
+
+    function openQuickModal(kind) {
+      const modal = document.getElementById('quick-create-modal');
+      const titleEl = document.getElementById('qcm-title');
+      const bodyEl = document.getElementById('qcm-body');
+      modal.classList.remove('hidden');
+
+      if (kind === 'task') {
+        titleEl.textContent = 'Create New Task';
+        bodyEl.innerHTML = `
+          <input id="qcm-task-title" type="text" placeholder="Task title..." class="app-input w-full" />
+          <div class="grid grid-cols-2 gap-2">
+            <select id="qcm-task-prio" class="app-select">
+              <option value="High">High Priority</option>
+              <option value="Medium">Medium Priority</option>
+              <option value="Low">Low Priority</option>
+            </select>
+            <select id="qcm-task-cat" class="app-select">
+              <option value="Personal">Personal</option>
+              <option value="Study">Study</option>
+              <option value="Health">Health</option>
+              <option value="Work">Work</option>
+            </select>
+          </div>
+          <input id="qcm-task-time" type="text" value="Today 06:00 PM" class="app-input w-full" />
+          <button onclick="submitQuickTask()" class="w-full py-2.5 rounded-xl accent-bg font-bold cursor-pointer">Save Task</button>
+        `;
+      } else if (kind === 'routine') {
+        titleEl.textContent = 'New Routine Block';
+        bodyEl.innerHTML = `
+          <input id="qcm-rout-title" type="text" placeholder="Routine block name..." class="app-input w-full" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="qcm-rout-range" type="text" value="05:30 PM - 06:15 PM" class="app-input" />
+            <select id="qcm-rout-period" class="app-select">
+              <option value="AM">Morning (AM)</option>
+              <option value="PM" selected>Afternoon / Eve (PM)</option>
+              <option value="Night">Night</option>
+            </select>
+          </div>
+          <button onclick="submitQuickRoutine()" class="w-full py-2.5 rounded-xl accent-bg font-bold cursor-pointer">Add Routine</button>
+        `;
+      } else if (kind === 'alarm') {
+        titleEl.textContent = 'New Smart Alarm';
+        bodyEl.innerHTML = `
+          <input id="qcm-alm-title" type="text" placeholder="Alarm label..." class="app-input w-full" />
+          <div class="grid grid-cols-2 gap-2">
+            <input id="qcm-alm-time" type="text" value="07:00 AM" class="app-input" />
+            <select id="qcm-alm-tone" class="app-select">
+              <option value="Crystal Chime">Crystal Chime</option>
+              <option value="Soft Marimba">Soft Marimba</option>
+              <option value="Zen Bowl">Zen Bowl</option>
+            </select>
+          </div>
+          <button onclick="submitQuickAlarm()" class="w-full py-2.5 rounded-xl accent-bg font-bold cursor-pointer">Save Alarm</button>
+        `;
+      } else if (kind === 'goal') {
+        titleEl.textContent = 'Add Daily Habit / Goal';
+        bodyEl.innerHTML = `
+          <input id="qcm-goal-title" type="text" placeholder="Habit goal..." class="app-input w-full" />
+          <button onclick="submitQuickGoal()" class="w-full py-2.5 rounded-xl accent-bg font-bold cursor-pointer">Start Streak</button>
+        `;
+      } else if (kind === 'event') {
+        titleEl.textContent = `Add Event · Nov ${state.calendarDay}`;
+        bodyEl.innerHTML = `
+          <input id="qcm-ev-title" type="text" placeholder="Event title..." class="app-input w-full" />
+          <input id="qcm-ev-time" type="text" value="04:00 PM" class="app-input w-full" />
+          <button onclick="submitQuickEvent()" class="w-full py-2.5 rounded-xl accent-bg font-bold cursor-pointer">Add to Calendar</button>
+        `;
+      }
+    }
+
+    function submitQuickTask() {
+      const v = document.getElementById('qcm-task-title')?.value?.trim();
+      if (!v) return;
+      const prio = document.getElementById('qcm-task-prio').value;
+      const cat = document.getElementById('qcm-task-cat').value;
+      const time = document.getElementById('qcm-task-time').value || 'Today';
+      state.tasks.unshift({ id: Date.now(), title: v, time, dayType: time.includes('Tomorrow') ? 'Upcoming' : 'Today', priority: prio, category: cat, done: false });
+      logHistory('Tasks', `Created task: ${v}`);
+      closeQuickModal();
+      renderCurrentModule();
+    }
+    function submitQuickRoutine() {
+      const v = document.getElementById('qcm-rout-title')?.value?.trim();
+      if (!v) return;
+      state.routines.push({ id: Date.now(), title: v, range: document.getElementById('qcm-rout-range').value, period: document.getElementById('qcm-rout-period').value, done: false });
+      logHistory('Routine', `Added routine: ${v}`);
+      closeQuickModal();
+      renderCurrentModule();
+    }
+    function submitQuickAlarm() {
+      const v = document.getElementById('qcm-alm-title')?.value?.trim();
+      if (!v) return;
+      state.alarms.push({ id: Date.now(), title: v, time: document.getElementById('qcm-alm-time').value, repeat: 'Daily', tone: document.getElementById('qcm-alm-tone').value, enabled: true });
+      logHistory('Alarms', `Added alarm: ${v}`);
+      closeQuickModal();
+      renderCurrentModule();
+    }
+    function submitQuickGoal() {
+      const v = document.getElementById('qcm-goal-title')?.value?.trim();
+      if (!v) return;
+      state.goals.unshift({ id: Date.now(), title: v, streak: 1, doneToday: false, target: 'Daily' });
+      closeQuickModal();
+      renderCurrentModule();
+    }
+    function submitQuickEvent() {
+      const v = document.getElementById('qcm-ev-title')?.value?.trim();
+      if (!v) return;
+      state.calendarEvents.push({ id: Date.now(), day: state.calendarDay, title: v, time: document.getElementById('qcm-ev-time').value, category: 'Personal' });
+      closeQuickModal();
+      renderCurrentModule();
+    }
+
+    /* ================= RENDER ALL 15 MODULES ================= */
+    function renderCurrentModule() {
+      const stage = document.getElementById('module-stage');
+      stage.classList.remove('spring-view');
+      void stage.offsetWidth;
+      stage.classList.add('spring-view');
+
+      const m = state.activeModule;
+      const pendingTasks = state.tasks.filter(t => !t.done);
+      const waterPct = Math.min(100, Math.round((state.waterMl / state.waterGoal) * 100));
+
+      if (m === 'dashboard') {
+        const routDone = state.routines.filter(r => r.done).length;
+        const lifeScore = Math.min(100, Math.round(((routDone / Math.max(1, state.routines.length)) * 40) + (waterPct * 0.3) + ((state.tasks.filter(t => t.done).length / Math.max(1, state.tasks.length)) * 30)));
+        const arcLen = 141.37;
+        const arcOff = (arcLen - (waterPct / 100) * arcLen).toFixed(1);
+        const totalL = (state.waterMl / 1000).toFixed(1);
+        const goalL = (state.waterGoal / 1000).toFixed(1);
+        const snippet = (state.handwriting.diaryHtml || '').replace(/<[^>]+>/g, ' ').trim() || 'Speak or tap to write your morning thoughts in authentic ink.';
+        stage.innerHTML = `
+          <div class="flex items-end justify-between px-1">
+            <div>
+              <div class="text-[11px] font-bold accent-fg uppercase tracking-wider">Thursday · Nov 26 · Personal Life OS</div>
+              <div class="text-2xl handwritten-script font-bold leading-tight">Good Morning, ${escapeHtml(state.userName)}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-base font-bold accent-fg font-mono">${lifeScore}%</div>
+              <div class="text-[10px] text-sub">Life OS Score</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Optical Hydration Arc Gauge Card -->
+            <div onclick="openModule('trackers')" class="content-surface p-4 flex flex-col justify-between gap-2 cursor-pointer">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold uppercase tracking-wider text-sub">Hydration Gauge</span>
+                <button onclick="event.stopPropagation(); logWater(250)" class="px-2.5 py-0.5 rounded-full accent-bg text-[10.5px] font-bold cursor-pointer">+250 ml</button>
+              </div>
+              <div class="flex flex-col items-center">
+                <svg viewBox="0 0 120 66" class="w-32 h-16 overflow-visible">
+                  <path d="M 15 58 A 45 45 0 0 1 105 58" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="9.5" stroke-linecap="round"/>
+                  <path d="M 15 58 A 45 45 0 0 1 105 58" fill="none" stroke="var(--accent)" stroke-width="9.5" stroke-linecap="round" stroke-dasharray="${arcLen}" stroke-dashoffset="${arcOff}"/>
+                </svg>
+                <div class="-mt-5 text-center">
+                  <div class="text-base font-bold font-mono">${totalL} / ${goalL} L</div>
+                  <div class="text-[10px] text-sub">${waterPct}% hydrated</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Voice Companion Harmonic Wave Card -->
+            <div onclick="openModule('ai', 3)" class="content-surface p-4 flex flex-col justify-between gap-2 cursor-pointer text-center">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold uppercase tracking-wider text-sub">Voice Companion</span>
+                <span class="accent-fg font-bold">AURAA →</span>
+              </div>
+              <svg viewBox="0 0 200 44" class="w-full h-11">
+                <line x1="8" y1="22" x2="192" y2="22" stroke="var(--accent)" stroke-opacity="0.35" stroke-width="1"/>
+                <path d="M24 22V14 M36 22V10 M48 22V5 M60 22V13 M72 22V3 M84 22V8 M96 22V2 M108 22V9 M120 22V4 M132 22V12 M144 22V9 M156 22V15 M168 22V18" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
+                <path d="M24 22V30 M36 22V34 M48 22V39 M60 22V31 M72 22V41 M84 22V36 M96 22V42 M108 22V35 M120 22V40 M132 22V32 M144 22V35 M156 22V29 M168 22V26" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+              </svg>
+              <div class="text-[11px] font-medium text-sub">How can I organize your day?</div>
+            </div>
+          </div>
+
+          <!-- Realistic Warm Ivory Ruled Voice-to-Handwriting Card -->
+          <div onclick="openModule('notes', 4)" class="paper-cream rounded-2xl p-4 pl-9 border border-amber-900/15 shadow-sm cursor-pointer space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-amber-900/65">Own Handwriting Voice Diary (${escapeHtml(state.handwriting.profileName)})</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold">Speak / Export →</span>
+            </div>
+            <div class="handwritten-script text-base leading-relaxed text-slate-800 line-clamp-2">${escapeHtml(snippet)}</div>
+          </div>
+
+          <!-- Swiss Clean TODAY Agenda + Mini Tiles -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div onclick="openModule('tasks', 1)" class="content-surface p-3.5 space-y-1.5 cursor-pointer">
+              <div class="flex justify-between text-[11px] text-sub"><span class="font-bold uppercase">TODAY</span><span class="accent-fg font-bold">${pendingTasks.length} Open</span></div>
+              <div class="text-xs font-bold truncate">${pendingTasks[0] ? escapeHtml(pendingTasks[0].title) : 'All caught up!'}</div>
+              <div class="text-[11px] text-sub">${state.tasks.filter(t => t.done).length}/${state.tasks.length} tasks done · ${routDone}/${state.routines.length} routines</div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div onclick="openModule('alarms')" class="content-surface p-3 space-y-1 cursor-pointer">
+                <div class="text-[10.5px] text-sub">Next Alarm</div>
+                <div class="text-sm font-bold font-mono">${state.alarms[0] ? escapeHtml(state.alarms[0].time) : '--'}</div>
+                <div class="text-[10px] accent-fg font-bold">${state.alarms.filter(a=>a.enabled).length} active</div>
+              </div>
+              <div onclick="openModule('goals')" class="content-surface p-3 space-y-1 cursor-pointer">
+                <div class="text-[10.5px] text-sub">Streak</div>
+                <div class="text-sm font-bold font-mono">${state.goals.filter(g=>g.doneToday).length}/${state.goals.length}</div>
+                <div class="text-[10px] accent-fg font-bold">18d Diary</div>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'tasks') {
+        const filters = ['All', 'Today', 'Upcoming', 'Overdue', 'Pending', 'High', 'Completed'];
+        const filtered = state.tasks.filter(t => {
+          if (state.taskFilter === 'All') return true;
+          if (state.taskFilter === 'Pending') return !t.done;
+          if (state.taskFilter === 'Completed') return t.done;
+          if (state.taskFilter === 'High') return t.priority === 'High';
+          return t.dayType === state.taskFilter;
+        });
+        stage.innerHTML = `
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Task Manager (${filtered.length})</h2>
+            <button onclick="openQuickModal('task')" class="px-3 py-1.5 rounded-full accent-bg text-xs font-bold cursor-pointer">+ Add Task</button>
+          </div>
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 pr-4 text-xs">
+            ${filters.map(f => `
+              <button onclick="state.taskFilter='${f}'; renderCurrentModule()" class="px-3 py-1.5 rounded-full shrink-0 font-semibold cursor-pointer ${state.taskFilter === f ? 'accent-bg' : 'content-surface'}">${f}</button>
+            `).join('')}
+          </div>
+          <div class="space-y-2">
+            ${filtered.length === 0 ? `<div class="content-surface p-6 text-center text-xs text-sub">No tasks under &quot;${state.taskFilter}&quot; filter.</div>` : ''}
+            ${filtered.map(t => `
+              <div class="content-surface p-3.5 flex items-center justify-between gap-2">
+                <div onclick="toggleTask(${t.id})" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer">
+                  <div class="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 text-[11px] font-bold ${t.done ? 'accent-bg border-transparent' : 'border-current opacity-40'}">
+                    ${t.done ? '✓' : ''}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-xs sm:text-sm font-semibold truncate ${t.done ? 'line-through opacity-50' : ''}">${escapeHtml(t.title)}</div>
+                    <div class="text-[11px] text-sub">${escapeHtml(t.time)} · ${escapeHtml(t.category)}</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="px-2 py-0.5 rounded-full accent-chip text-[10px] font-bold">${escapeHtml(t.priority)}</span>
+                  <button onclick="deleteTask(${t.id})" title="Delete" class="px-2 py-0.5 text-[10px] text-sub hover:text-rose-500 cursor-pointer">✕</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'routine') {
+        const routFiltered = state.routines.filter(r => state.routineFilter === 'All' || r.period === state.routineFilter);
+        const doneCount = state.routines.filter(r => r.done).length;
+        const pct = Math.round((doneCount / Math.max(1, state.routines.length)) * 100);
+        stage.innerHTML = `
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">My Daily Routine</h2>
+            <button onclick="openQuickModal('routine')" class="px-3 py-1.5 rounded-full accent-bg text-xs font-bold cursor-pointer">+ New Block</button>
+          </div>
+          <div class="content-surface p-3.5 grid grid-cols-2 gap-3 text-xs">
+            <div><div class="text-sub text-[10px]">Live Clock</div><div class="font-mono font-bold text-base">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div></div>
+            <div><div class="text-sub text-[10px]">Daily Progress</div><div class="font-mono font-bold text-base accent-fg">${doneCount} / ${state.routines.length} (${pct}%)</div></div>
+          </div>
+          <div class="flex gap-1.5 text-xs">
+            ${['All', 'AM', 'PM', 'Night'].map(p => `
+              <button onclick="state.routineFilter='${p}'; renderCurrentModule()" class="px-3 py-1 rounded-full font-semibold cursor-pointer ${state.routineFilter === p ? 'accent-bg' : 'content-surface'}">${p}</button>
+            `).join('')}
+          </div>
+          <div class="space-y-2">
+            ${routFiltered.map(r => `
+              <div onclick="toggleRoutine(${r.id})" class="content-surface p-3.5 flex items-center justify-between cursor-pointer">
+                <div>
+                  <div class="text-xs sm:text-sm font-bold ${r.done ? 'line-through opacity-55' : ''}">${escapeHtml(r.title)}</div>
+                  <div class="text-[11px] text-sub font-mono">${escapeHtml(r.range)}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full ${r.done ? 'accent-chip' : 'accent-bg'} text-[10px] font-bold">${r.done ? 'Completed' : 'Mark Done'}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'alarms') {
+        stage.innerHTML = `
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Alarms &amp; Smart Bells</h2>
+            <button onclick="openQuickModal('alarm')" class="px-3 py-1.5 rounded-full accent-bg text-xs font-bold cursor-pointer">+ Add Alarm</button>
+          </div>
+          <div class="space-y-2">
+            ${state.alarms.map(a => `
+              <div class="content-surface p-3.5 flex justify-between items-center gap-3 text-xs">
+                <div>
+                  <div class="font-bold text-sm font-mono">${escapeHtml(a.time)}</div>
+                  <div class="font-semibold">${escapeHtml(a.title)}</div>
+                  <div class="text-sub text-[10px]">${escapeHtml(a.repeat)} · ${escapeHtml(a.tone)}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="toggleRingTest()" class="px-2.5 py-1 rounded-full accent-chip text-[10px] font-bold cursor-pointer">Ring</button>
+                  <button onclick="toggleAlarm(${a.id})" class="px-3 py-1 rounded-full text-[10px] font-bold cursor-pointer ${a.enabled ? 'accent-bg' : 'border border-current/20 opacity-60'}">${a.enabled ? 'ON' : 'OFF'}</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'calendar') {
+        const dayEvents = state.calendarEvents.filter(e => e.day === state.calendarDay);
+        stage.innerHTML = `
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">November 2026</h2>
+            <button onclick="openQuickModal('event')" class="px-3 py-1.5 rounded-full accent-bg text-xs font-bold cursor-pointer">+ Add Event</button>
+          </div>
+          <div class="content-surface p-3.5 space-y-2">
+            <div class="grid grid-cols-7 text-center text-[10px] font-bold text-sub">
+              <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1 text-center text-xs">
+              ${Array.from({ length: 30 }, (_, i) => i + 1).map(day => {
+                const hasEv = state.calendarEvents.some(e => e.day === day);
+                const active = state.calendarDay === day;
+                return `
+                  <button onclick="state.calendarDay=${day}; renderCurrentModule()" class="py-1.5 rounded-xl flex flex-col items-center justify-center cursor-pointer ${active ? 'accent-bg font-bold' : 'hover:bg-black/5 dark:hover:bg-white/10'}">
+                    <span>${day}</span>
+                    ${hasEv ? `<span class="w-1 h-1 rounded-full ${active ? 'bg-white' : 'accent-bg'} mt-0.5"></span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+          <div class="content-surface p-3.5 space-y-2 text-xs">
+            <div class="font-bold">Schedule for Nov ${state.calendarDay}</div>
+            ${dayEvents.length === 0 ? `<div class="text-sub">No scheduled events for Nov ${state.calendarDay}.</div>` : ''}
+            ${dayEvents.map(ev => `
+              <div class="p-2.5 rounded-xl bg-black/5 dark:bg-white/10 flex justify-between items-center">
+                <div><div class="font-semibold">${escapeHtml(ev.title)}</div><div class="text-[10px] text-sub">${escapeHtml(ev.category)}</div></div>
+                <span class="font-mono font-bold accent-fg">${escapeHtml(ev.time)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'trackers') {
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Daily Wellness Trackers</h2>
+          <div class="content-surface p-4 space-y-2.5 text-xs">
+            <div class="flex justify-between font-bold"><span>Hydration Intake</span><span class="accent-fg">${state.waterMl} / ${state.waterGoal} ml (${waterPct}%)</span></div>
+            <div class="w-full h-2.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+              <div class="h-full accent-bg rounded-full transition-all" style="width:${waterPct}%"></div>
+            </div>
+            <div class="flex gap-2 pt-1">
+              <button onclick="logWater(250)" class="flex-1 py-2 rounded-xl accent-bg font-bold cursor-pointer">+250 ml</button>
+              <button onclick="logWater(500)" class="flex-1 py-2 rounded-xl accent-chip font-bold cursor-pointer">+500 ml</button>
+              <button onclick="logWater(-250)" class="px-3 py-2 rounded-xl border border-current/20 font-semibold cursor-pointer">-250</button>
+            </div>
+          </div>
+
+          <div class="content-surface p-4 space-y-2.5 text-xs">
+            <div class="flex justify-between font-bold"><span>Sleep Quality</span><span class="accent-fg">${state.sleepHours} hrs</span></div>
+            <input type="range" min="3" max="12" step="0.5" value="${state.sleepHours}" class="glass-range" oninput="state.sleepHours=this.value; renderCurrentModule()" />
+            <div class="flex justify-between pt-2 font-bold"><span>Daily Steps</span><span class="accent-fg">${state.steps.toLocaleString()} / 8,000</span></div>
+            <div class="flex gap-2">
+              <button onclick="state.steps+=500; renderCurrentModule()" class="flex-1 py-1.5 rounded-xl accent-chip font-bold cursor-pointer">+500 Steps</button>
+              <button onclick="state.steps+=1000; renderCurrentModule()" class="flex-1 py-1.5 rounded-xl accent-chip font-bold cursor-pointer">+1,000 Steps</button>
+            </div>
+          </div>
+
+          <div class="content-surface p-4 space-y-2 text-xs">
+            <div class="font-bold">Current State / Mood</div>
+            <div class="grid grid-cols-4 gap-1.5">
+              ${['Calm', 'Focused', 'Energized', 'Tired'].map(md => `
+                <button onclick="state.mood='${md}'; logHistory('Mood','Logged mood: ${md}'); renderCurrentModule()" class="py-2 rounded-xl font-semibold cursor-pointer ${state.mood === md ? 'accent-bg' : 'border border-current/15'}">${md}</button>
+              `).join('')}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'goals') {
+        stage.innerHTML = `
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold">Goals &amp; Streaks</h2>
+            <button onclick="openQuickModal('goal')" class="px-3 py-1.5 rounded-full accent-bg text-xs font-bold cursor-pointer">+ New Habit</button>
+          </div>
+          <div class="space-y-2">
+            ${state.goals.map(g => `
+              <div onclick="toggleGoal(${g.id})" class="content-surface p-3.5 flex items-center justify-between gap-3 cursor-pointer text-xs">
+                <div class="flex items-center gap-3">
+                  <div class="w-6 h-6 rounded-full border-2 flex items-center justify-center font-bold ${g.doneToday ? 'accent-bg border-transparent' : 'border-current opacity-40'}">${g.doneToday ? '✓' : ''}</div>
+                  <div>
+                    <div class="font-bold text-sm">${escapeHtml(g.title)}</div>
+                    <div class="text-sub">${escapeHtml(g.target)} · ${g.streak} Day Streak</div>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full accent-chip font-bold">${g.doneToday ? 'Done' : 'Check In'}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'study') {
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Study &amp; Knowledge Hub</h2>
+          <div class="space-y-2.5">
+            ${state.studySubjects.map(s => `
+              <div class="content-surface p-4 space-y-2 text-xs">
+                <div class="flex justify-between items-center">
+                  <div><div class="font-bold text-sm">${escapeHtml(s.name)}</div><div class="text-sub">Next: ${escapeHtml(s.nextTopic)}</div></div>
+                  <div class="text-right"><div class="font-mono font-bold accent-fg">${s.progress}%</div><div class="text-[10px] text-sub">${s.hours} hrs</div></div>
+                </div>
+                <div class="w-full h-2 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+                  <div class="h-full accent-bg rounded-full" style="width:${s.progress}%"></div>
+                </div>
+                <button onclick="openModule('focus')" class="px-3 py-1 rounded-full accent-chip font-bold cursor-pointer">Start Study Timer</button>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'work') {
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Work &amp; Projects</h2>
+          <div class="space-y-2">
+            ${state.workItems.map(w => `
+              <div onclick="w_cycle(${w.id})" class="content-surface p-3.5 flex justify-between items-center text-xs cursor-pointer">
+                <div>
+                  <div class="font-bold text-sm">${escapeHtml(w.title)}</div>
+                  <div class="text-sub">${escapeHtml(w.client)} · Due ${escapeHtml(w.due)}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full ${w.status === 'Completed' ? 'accent-chip' : 'accent-bg'} font-bold text-[10px]">${escapeHtml(w.status)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'analytics') {
+        const bars = [
+          { d: 'Mon', p: 72 }, { d: 'Tue', p: 84 }, { d: 'Wed', p: 65 },
+          { d: 'Thu', p: 90 }, { d: 'Fri', p: 78 }, { d: 'Sat', p: 88 }, { d: 'Sun', p: 86 }
+        ];
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Weekly Productivity Insights</h2>
+          <div class="content-surface p-4 space-y-3 text-xs">
+            <div class="flex justify-between font-bold"><span>7-Day Execution Consistency</span><span class="accent-fg">80% Avg</span></div>
+            <div class="flex items-end justify-between h-32 gap-2 pt-2">
+              ${bars.map(b => `
+                <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                  <div class="w-full max-w-[26px] rounded-t-lg accent-bg" style="height:${b.p}%"></div>
+                  <span class="text-[10px] text-sub font-semibold">${b.d}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 text-xs">
+            <div class="content-surface p-3.5"><div class="text-sub">Tasks Finished</div><div class="text-xl font-bold accent-fg font-mono">${state.tasks.filter(t=>t.done).length} / ${state.tasks.length}</div></div>
+            <div class="content-surface p-3.5"><div class="text-sub">Focus Sessions</div><div class="text-xl font-bold accent-fg font-mono">${state.focusCompleted} blocks</div></div>
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'history') {
+        const types = ['All', 'Tasks', 'Routine', 'Water', 'Diary', 'Alarms'];
+        const list = state.historyLog.filter(h => state.historyFilter === 'All' || h.type === state.historyFilter);
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Activity Timeline</h2>
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 text-xs">
+            ${types.map(tp => `
+              <button onclick="state.historyFilter='${tp}'; renderCurrentModule()" class="px-3 py-1 rounded-full shrink-0 font-semibold cursor-pointer ${state.historyFilter === tp ? 'accent-bg' : 'content-surface'}">${tp}</button>
+            `).join('')}
+          </div>
+          <div class="space-y-2">
+            ${list.map(item => `
+              <div class="content-surface p-3 flex justify-between items-center text-xs">
+                <div><span class="px-2 py-0.5 rounded-full accent-chip text-[9px] font-bold mr-2">${escapeHtml(item.type)}</span><span class="font-medium">${escapeHtml(item.label)}</span></div>
+                <span class="text-[10px] font-mono text-sub shrink-0">${escapeHtml(item.time)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'ai') {
+        const hasChat = state.aiMessages.length > 0;
+        stage.innerHTML = `
+          <div class="flex flex-col h-[calc(100%-10px)] min-h-[460px] justify-between space-y-3">
+            ${!hasChat ? `
+              <div class="flex-1 flex flex-col items-center justify-center text-center space-y-3 py-6">
+                <canvas id="sine-wave-thread" width="220" height="48"></canvas>
+                <div class="text-lg font-bold">Ask AURAA, ${escapeHtml(state.userName)}.</div>
+                <button onclick="document.getElementById('ai-ideas-box').classList.toggle('hidden')" class="text-[11px] font-semibold text-sub hover:accent-fg cursor-pointer">Show Quick Ideas ▾</button>
+                <div id="ai-ideas-box" class="hidden flex-wrap justify-center gap-1.5 pt-1 text-[11px] flex">
+                  <button onclick="sendAiProto('28 tarikh e savare 10 vage bank nu kam che, task ane alarm set kar')" class="content-surface px-3 py-1.5 font-medium cursor-pointer">&quot;28 Nov 10 AM Bank task &amp; alarm&quot;</button>
+                  <button onclick="sendAiProto('Log 250ml water and summarize my day')" class="content-surface px-3 py-1.5 font-medium cursor-pointer">Log Water + Summary</button>
+                </div>
+              </div>
+            ` : `
+              <div class="flex items-center justify-end px-1">
+                <button onclick="clearAiProto()" class="px-2.5 py-1 rounded-full content-surface text-[10px] font-bold accent-fg cursor-pointer">+ New Chat</button>
+              </div>
+              <div class="flex-1 overflow-y-auto no-scrollbar space-y-2.5 py-1">
+                ${state.aiMessages.map(msg => msg.role === 'user' ? `
+                  <div class="ml-auto max-w-[85%] rounded-2xl rounded-br-sm px-3.5 py-2.5 accent-bg text-xs font-semibold">${escapeHtml(msg.text)}</div>
+                ` : `
+                  <div class="content-surface p-3.5 rounded-2xl rounded-tl-sm space-y-2 text-xs">
+                    <div>${escapeHtml(msg.text)}</div>
+                    ${msg.action ? `
+                      <div class="p-2.5 rounded-xl bg-black/5 dark:bg-white/10 flex justify-between items-center text-[11px]">
+                        <span class="font-semibold">✓ ${escapeHtml(msg.action)}</span>
+                        <button onclick="undoAiProto(${msg.id})" class="accent-fg font-bold underline cursor-pointer">Undo</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `}
+            <div class="liquid-chrome rounded-full px-3.5 py-2 flex items-center gap-2 shrink-0">
+              <input id="proto-ai-input" type="text" placeholder="Ask AURAA anything..." class="bg-transparent border-0 outline-none flex-1 text-xs" onkeydown="if(event.key==='Enter') sendAiProto(this.value)" />
+              <button onclick="startSpeechToAi()" title="Speak to AI" class="w-8 h-8 rounded-full accent-chip flex items-center justify-center cursor-pointer shrink-0">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              </button>
+              <button onclick="sendAiProto(document.getElementById('proto-ai-input').value)" class="w-8 h-8 rounded-full accent-bg font-bold text-xs flex items-center justify-center cursor-pointer shrink-0">↑</button>
+            </div>
+          </div>
+        `;
+        if (!hasChat) drawAiSineWave();
+        return;
+      }
+
+      if (m === 'notes') {
+        const hw = state.handwriting;
+        const textInk = hw.paperStyle === 'paper-obsidian' ? '#e0f2fe' : hw.inkColor;
+        stage.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold">Voice Handwriting Diary</h2>
+              <div class="text-[10px] accent-fg font-semibold">${escapeHtml(hw.profileName)} ✓</div>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="document.getElementById('proto-hw-drawer').classList.toggle('hidden')" class="px-2.5 py-1.5 rounded-full content-surface text-[11px] font-bold cursor-pointer">Paper &amp; Ink</button>
+              <button onclick="document.getElementById('proto-exp-drawer').classList.toggle('hidden')" class="px-2.5 py-1.5 rounded-full accent-bg text-[11px] font-bold cursor-pointer">Export / PDF</button>
+            </div>
+          </div>
+
+          <div id="proto-hw-drawer" class="hidden content-surface p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] text-sub">Ink:</span>
+                <button onclick="setDiaryInk('#1e3a8a')" class="w-4 h-4 rounded-full bg-blue-900 border border-white/70 cursor-pointer"></button>
+                <button onclick="setDiaryInk('#111827')" class="w-4 h-4 rounded-full bg-slate-900 border border-white/70 cursor-pointer"></button>
+                <button onclick="setDiaryInk('#065f46')" class="w-4 h-4 rounded-full bg-emerald-800 border border-white/70 cursor-pointer"></button>
+                <button onclick="setDiaryInk('#7f1d1d')" class="w-4 h-4 rounded-full bg-rose-950 border border-white/70 cursor-pointer"></button>
+              </div>
+              <button onclick="openHandwritingModal()" class="px-2.5 py-1 rounded-xl accent-chip text-[10px] font-bold cursor-pointer">Photo / Letter Scanner</button>
+            </div>
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[10px] pb-0.5">
+              ${[
+                { k: 'paper-white-ruled', l: 'White Ruled' },
+                { k: 'paper-cream', l: 'Cream Diary' },
+                { k: 'paper-muji', l: 'Minimal Dotted' },
+                { k: 'paper-obsidian', l: 'Night Obsidian' },
+                { k: 'paper-vintage', l: 'Vintage Kraft' },
+                { k: 'paper-plain', l: 'Plain Sheet' },
+              ].map(p => `
+                <button onclick="setDiaryPaper('${p.k}')" class="px-2.5 py-1 rounded-full shrink-0 font-semibold cursor-pointer ${hw.paperStyle === p.k ? 'accent-bg' : 'border border-current/15'}">${p.l}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div id="proto-exp-drawer" class="hidden content-surface p-2.5 flex items-center justify-between gap-2 text-[11px]">
+            <button onclick="exportDiaryPng()" class="flex-1 py-1.5 rounded-xl accent-chip font-bold cursor-pointer">Save Ink PNG</button>
+            <button onclick="window.print()" class="flex-1 py-1.5 rounded-xl accent-bg font-bold cursor-pointer">Print / Book PDF</button>
+          </div>
+
+          <div id="printable-diary-sheet" class="${hw.paperStyle} rounded-2xl shadow-lg p-4 pl-10 border border-black/10 min-h-[340px]">
+            <div class="flex items-center justify-between border-b border-current/15 pb-1.5 mb-2">
+              <span class="handwritten-script font-bold" style="font-size:${hw.fontSize}px; color:${textInk}; transform:skewX(${hw.slantDeg}deg)">Thursday, 26 Nov 2026</span>
+              <span class="text-[9px] uppercase tracking-wider opacity-55 font-sans">Tap to type or speak</span>
+            </div>
+            <div id="live-diary-editor" contenteditable="true" oninput="saveDiaryDraft(this.innerHTML)" class="handwritten-script leading-[26px] min-h-[260px] space-y-1.5" style="font-size:${hw.fontSize}px; color:${textInk}; transform:skewX(${hw.slantDeg}deg)">
+              ${hw.diaryHtml}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between px-2 pt-1">
+            <span class="text-[10px] text-sub">Clean 1-tap Mic &amp; Direct Edit</span>
+            <button id="diary-mic-btn" onclick="dictateToDiary()" title="Speak into Handwriting Diary" class="w-11 h-11 rounded-full accent-bg flex items-center justify-center shadow-lg cursor-pointer transition active:scale-90">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+            </button>
+            <button onclick="appendDemoDictation()" class="text-[11px] font-bold accent-fg cursor-pointer">+ Test Voice</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (m === 'settings') {
+        const tabs = ['Appearance', 'General', 'AI & Calendar', 'Notifications', 'Backup & Account'];
+        stage.innerHTML = `
+          <h2 class="text-base font-bold px-1">Settings Control Center</h2>
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 text-xs">
+            ${tabs.map(t => `
+              <button onclick="state.settingsTab='${t}'; renderCurrentModule()" class="px-3 py-1.5 rounded-full shrink-0 font-semibold cursor-pointer ${state.settingsTab === t ? 'accent-bg' : 'content-surface'}">${t}</button>
+            `).join('')}
+          </div>
+          ${renderSettingsTabContent()}
+        `;
+        return;
+      }
+
+      if (m === 'focus') {
+        const mm = String(Math.floor(state.focusSeconds / 60)).padStart(2, '0');
+        const ss = String(state.focusSeconds % 60).padStart(2, '0');
+        stage.innerHTML = `
+          <div class="content-surface p-6 text-center space-y-4">
+            <div class="text-xs font-bold uppercase tracking-widest accent-fg">Pomodoro Focus Engine</div>
+            <div class="text-5xl font-mono font-bold tracking-tight">${mm}:${ss}</div>
+            <div class="flex justify-center gap-1.5 text-xs">
+              ${[15, 25, 45].map(min => `
+                <button onclick="state.focusRunning=false; state.focusMinutes=${min}; state.focusSeconds=${min*60}; renderCurrentModule()" class="px-3 py-1 rounded-full cursor-pointer ${state.focusMinutes===min?'accent-bg':'content-surface'}">${min}m</button>
+              `).join('')}
+            </div>
+            <div class="flex justify-center gap-2">
+              <button onclick="toggleFocusTimer()" class="px-5 py-2.5 rounded-full accent-bg text-xs font-bold cursor-pointer">${state.focusRunning ? 'Pause' : 'Start Focus'}</button>
+              <button onclick="state.focusRunning=false; state.focusSeconds=state.focusMinutes*60; renderCurrentModule()" class="px-4 py-2.5 rounded-full content-surface text-xs font-semibold cursor-pointer">Reset</button>
+            </div>
+            <div class="text-xs text-sub pt-1">Sessions Completed Today: <strong>${state.focusCompleted}</strong></div>
+          </div>
+        `;
+      }
+    }
+
+    function w_cycle(id) {
+      const order = ['Pending', 'In Progress', 'Completed'];
+      const w = state.workItems.find(x => x.id === id);
+      if (w) w.status = order[(order.indexOf(w.status) + 1) % order.length];
+      renderCurrentModule();
+    }
+
+    /* ================= COMPLETE 5-TAB SETTINGS (1:1 PARITY WITH SettingsView.tsx) ================= */
+    function renderSettingsTabContent() {
+      const tab = state.settingsTab;
+      if (tab === 'Appearance') {
+        const activeAccent = state.customAccent || THEMES[state.theme].accent;
+        return `
+          <div class="content-surface p-4 space-y-4 text-xs">
+            <div class="space-y-1.5">
+              <div class="font-bold">Theme Mode (Light / Dark / System)</div>
+              <div class="grid grid-cols-3 gap-1.5">
+                ${['light', 'dark', 'system'].map(md => `
+                  <button onclick="setThemeMode('${md}')" class="py-1.5 rounded-xl capitalize font-bold cursor-pointer ${state.themeMode === md ? 'accent-bg' : 'border border-current/15'}">${md}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="font-bold">7 Curated iOS 26/27 Themes (White Light &amp; Dark)</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                ${Object.entries(THEMES).map(([k, v]) => `
+                  <button onclick="applyTheme('${k}')" class="p-2 rounded-xl border text-left font-semibold cursor-pointer ${state.theme === k ? 'accent-chip' : 'border-current/15'}">${v.name}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="font-bold">Accent Color + Custom Color Picker</div>
+              <div class="flex flex-wrap items-center gap-2">
+                ${ACCENT_PRESETS.map(hex => `
+                  <button onclick="setCustomAccent('${hex}')" class="w-6 h-6 rounded-full cursor-pointer border-2 ${activeAccent.toLowerCase() === hex ? 'border-white scale-110 shadow-md' : 'border-transparent'}" style="background:${hex}"></button>
+                `).join('')}
+                <label class="px-2.5 py-1 rounded-full border border-current/20 cursor-pointer flex items-center gap-1.5 font-semibold">
+                  <input type="color" value="${activeAccent}" onchange="setCustomAccent(this.value)" class="w-4 h-4 rounded border-0 bg-transparent cursor-pointer" />
+                  Custom
+                </label>
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-current/10">
+              <button onclick="document.getElementById('proto-adv-optics').classList.toggle('hidden')" class="w-full py-2 px-3 rounded-xl border border-current/15 flex items-center justify-between font-bold cursor-pointer">
+                <span>Advanced Glass Optics, Fonts &amp; Launch Ritual</span>
+                <span class="accent-fg">Customize ▾</span>
+              </button>
+            </div>
+
+            <div id="proto-adv-optics" class="hidden space-y-3 pt-1">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div class="flex justify-between mb-1"><span>Glass Opacity</span><span class="font-mono accent-fg">${Math.round(state.settings.glassOpacity*100)}%</span></div>
+                  <input type="range" min="0.2" max="0.9" step="0.02" value="${state.settings.glassOpacity}" class="glass-range" oninput="state.settings.glassOpacity=Number(this.value); applyTheme(state.theme)" />
+                </div>
+                <div>
+                  <div class="flex justify-between mb-1"><span>Glass Blur</span><span class="font-mono accent-fg">${state.settings.blur}px</span></div>
+                  <input type="range" min="8" max="40" value="${state.settings.blur}" class="glass-range" oninput="state.settings.blur=Number(this.value); applyTheme(state.theme)" />
+                </div>
+                <div>
+                  <div class="flex justify-between mb-1"><span>Corner Radius</span><span class="font-mono accent-fg">${state.settings.radius}px</span></div>
+                  <input type="range" min="10" max="30" value="${state.settings.radius}" class="glass-range" oninput="state.settings.radius=Number(this.value); applyTheme(state.theme)" />
+                </div>
+                <div>
+                  <div class="flex justify-between mb-1"><span>Base Font Size</span><span class="font-mono accent-fg">${state.settings.fontSize}px</span></div>
+                  <input type="range" min="12" max="17" value="${state.settings.fontSize}" class="glass-range" oninput="state.settings.fontSize=Number(this.value); applyTheme(state.theme)" />
+                </div>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="font-bold">Typography Preset</div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  ${[
+                    { k: 'vision', l: 'Vision Sans' },
+                    { k: 'editorial', l: 'Editorial Serif' },
+                    { k: 'classic', l: 'Classic Sans' }
+                  ].map(tp => `
+                    <button onclick="state.settings.typography='${tp.k}'; applyTheme(state.theme)" class="py-1.5 rounded-xl font-semibold cursor-pointer ${state.settings.typography === tp.k ? 'accent-bg' : 'border border-current/15'}">${tp.l}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-2 pt-1 border-t border-current/10">
+                <div class="flex items-center justify-between">
+                  <div><div class="font-bold">60fps Zero-Hang Mobile Mode</div><div class="text-[10px] text-sub">Apple-rule crisp non-blur cards</div></div>
+                  <button onclick="state.settings.smooth60fps=!state.settings.smooth60fps; renderCurrentModule()" class="px-3 py-1 rounded-full ${state.settings.smooth60fps ? 'accent-bg' : 'border border-current/20'} font-bold cursor-pointer">${state.settings.smooth60fps ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="flex items-center justify-between">
+                  <div><div class="font-bold">Reduced Motion</div><div class="text-[10px] text-sub">Disable spring entrance animations</div></div>
+                  <button onclick="state.settings.reducedMotion=!state.settings.reducedMotion; applyTheme(state.theme)" class="px-3 py-1 rounded-full ${state.settings.reducedMotion ? 'accent-bg' : 'border border-current/20'} font-bold cursor-pointer">${state.settings.reducedMotion ? 'ON' : 'OFF'}</button>
+                </div>
+                <div class="flex items-center justify-between">
+                  <div><div class="font-bold">Custom Launch Ritual</div><div class="text-[10px] text-sub">Original ribbon stroke (zero Apple copy)</div></div>
+                  <button onclick="showHelloSplash()" class="px-3 py-1.5 rounded-full accent-bg font-bold cursor-pointer">Replay Ritual</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (tab === 'General') {
+        return `
+          <div class="content-surface p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">App &amp; AI Language</span>
+              <select class="app-select" onchange="state.settings.language=this.value; showToast('Language updated')">
+                <option value="en" ${state.settings.language==='en'?'selected':''}>English</option>
+                <option value="gu-en" ${state.settings.language==='gu-en'?'selected':''}>Gujarati + English</option>
+                <option value="gu" ${state.settings.language==='gu'?'selected':''}>ગુજરાતી (Gujarati)</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Timezone</span>
+              <select class="app-select" onchange="state.settings.timezone=this.value">
+                <option value="Asia/Kolkata" ${state.settings.timezone==='Asia/Kolkata'?'selected':''}>Asia/Kolkata (IST)</option>
+                <option value="UTC" ${state.settings.timezone==='UTC'?'selected':''}>UTC</option>
+                <option value="America/New_York" ${state.settings.timezone==='America/New_York'?'selected':''}>America/New_York</option>
+                <option value="Europe/London" ${state.settings.timezone==='Europe/London'?'selected':''}>Europe/London</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Date Format</span>
+              <select class="app-select" onchange="state.settings.dateFormat=this.value">
+                <option value="MMM D, YYYY" ${state.settings.dateFormat==='MMM D, YYYY'?'selected':''}>Nov 26, 2026</option>
+                <option value="DD/MM/YYYY" ${state.settings.dateFormat==='DD/MM/YYYY'?'selected':''}>26/11/2026</option>
+                <option value="YYYY-MM-DD" ${state.settings.dateFormat==='YYYY-MM-DD'?'selected':''}>2026-11-26</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Time Format</span>
+              <select class="app-select" onchange="state.settings.timeFormat=this.value">
+                <option value="12h" ${state.settings.timeFormat==='12h'?'selected':''}>12-hour (AM/PM)</option>
+                <option value="24h" ${state.settings.timeFormat==='24h'?'selected':''}>24-hour</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Week Starts On</span>
+              <select class="app-select" onchange="state.settings.weekStartsOn=this.value">
+                <option value="1" ${state.settings.weekStartsOn==='1'?'selected':''}>Monday</option>
+                <option value="0" ${state.settings.weekStartsOn==='0'?'selected':''}>Sunday</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Startup Module</span>
+              <select class="app-select" onchange="state.settings.startupModule=this.value">
+                ${MODULES.map(mod => `<option value="${mod.id}" ${state.settings.startupModule===mod.id?'selected':''}>${mod.label}</option>`).join('')}
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Daily Water Goal (ml)</span>
+              <input type="number" value="${state.waterGoal}" step="250" min="500" max="5000" class="app-input w-24 text-right font-mono" onchange="state.waterGoal=Math.max(500, Number(this.value)||2500); showToast('Water goal updated')" />
+            </div>
+          </div>
+        `;
+      }
+
+      if (tab === 'AI & Calendar') {
+        return `
+          <div class="content-surface p-4 space-y-3 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Default AI Model</span>
+              <select class="app-select" onchange="state.settings.aiModel=this.value">
+                <option value="gemini-4-hydrogen" ${state.settings.aiModel==='gemini-4-hydrogen'?'selected':''}>Gemini 4 Hydrogen</option>
+                <option value="gemini-4-carbon" ${state.settings.aiModel==='gemini-4-carbon'?'selected':''}>Gemini 4 Carbon</option>
+                <option value="gemini-3.1-flash-lite" ${state.settings.aiModel==='gemini-3.1-flash-lite'?'selected':''}>Gemini 3.1 Flash Lite</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">Response Style</span>
+              <select class="app-select" onchange="state.settings.aiResponseStyle=this.value">
+                <option value="practical" ${state.settings.aiResponseStyle==='practical'?'selected':''}>Practical Operator</option>
+                <option value="concise" ${state.settings.aiResponseStyle==='concise'?'selected':''}>Concise Direct</option>
+                <option value="detailed" ${state.settings.aiResponseStyle==='detailed'?'selected':''}>Detailed Planner</option>
+              </select>
+            </div>
+
+            <div class="pt-1 border-t border-current/10 space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-bold">Mark-LIV Persistent Memory</span>
+                <button onclick="addCustomAiMemory()" class="text-[11px] font-bold accent-fg cursor-pointer">+ Add Memory</button>
+              </div>
+              <div id="ai-memory-add-box" class="hidden flex gap-1.5">
+                <input id="new-mem-input" type="text" placeholder="Type rule for AURAA..." class="app-input flex-1" />
+                <button onclick="saveNewAiMemory()" class="px-3 py-1 rounded-xl accent-bg font-bold cursor-pointer">Save</button>
+              </div>
+              <div class="space-y-1">
+                ${state.aiMemory.map((mem, idx) => `
+                  <div class="p-2 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-between gap-2">
+                    <span>• ${escapeHtml(mem)}</span>
+                    <button onclick="state.aiMemory.splice(${idx},1); renderCurrentModule()" class="text-[10px] text-sub hover:text-rose-500 cursor-pointer">✕</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="pt-1 border-t border-current/10 flex items-center justify-between">
+              <span>Google / Apple Calendar Sync</span>
+              <button onclick="exportIcsCalendar()" class="px-3 py-1.5 rounded-xl accent-chip font-bold cursor-pointer">Download .ICS</button>
+            </div>
+          </div>
+        `;
+      }
+
+      if (tab === 'Notifications') {
+        return `
+          <div class="content-surface p-4 space-y-3 text-xs">
+            <div class="flex justify-between items-center">
+              <div><div class="font-bold">In-App Alarms &amp; Reminders</div><div class="text-[10px] text-sub">Live banners &amp; sound alerts</div></div>
+              <button onclick="state.settings.notificationsEnabled=!state.settings.notificationsEnabled; renderCurrentModule()" class="px-3 py-1 rounded-full font-bold cursor-pointer ${state.settings.notificationsEnabled ? 'accent-bg' : 'border border-current/20'}">${state.settings.notificationsEnabled ? 'ON' : 'OFF'}</button>
+            </div>
+            <button onclick="testBrowserNotification()" class="w-full py-2 rounded-xl border border-current/20 font-semibold cursor-pointer">Enable / Test Browser Notification</button>
+            <button onclick="toggleRingTest()" class="w-full py-2 rounded-xl accent-chip font-bold cursor-pointer">Test Live Dynamic Island Alarm</button>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="content-surface p-4 space-y-3 text-xs">
+          <div class="flex items-center justify-between border-b border-current/10 pb-2">
+            <div><div class="font-bold">${escapeHtml(state.userName)}</div><div class="text-[10px] text-sub">Personal Profile · Local + Cloud Ready</div></div>
+            <span class="px-2.5 py-0.5 rounded-full accent-chip font-bold">Signed In</span>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="font-bold">Diary 4-Digit Lock PIN</div>
+            <div class="flex gap-2">
+              <input id="pin-input-box" type="password" maxlength="4" value="${escapeHtml(state.diaryPin)}" class="app-input flex-1 font-mono text-center tracking-widest" />
+              <button onclick="saveDiaryPin()" class="px-4 py-1.5 rounded-xl accent-bg font-bold cursor-pointer">Update PIN</button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-1 border-t border-current/10">
+            <div class="font-bold">Change Account Password</div>
+            <input id="pw-cur" type="password" placeholder="Current Password" class="app-input w-full" />
+            <div class="grid grid-cols-2 gap-1.5">
+              <input id="pw-new" type="password" placeholder="New Password" class="app-input" />
+              <input id="pw-conf" type="password" placeholder="Confirm New" class="app-input" />
+            </div>
+            <button onclick="submitPasswordChange()" class="w-full py-1.5 rounded-xl border border-current/20 font-bold cursor-pointer">Change Password</button>
+          </div>
+
+          <div class="space-y-1.5 pt-1 border-t border-current/10">
+            <div class="font-bold">SQLite &amp; Cloud Sync (Supabase / Turso Ready)</div>
+            <div class="text-[10px] text-sub">Replaces Render ephemeral local storage with permanent cloud storage for diaries &amp; handwriting photos.</div>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button onclick="exportFullJsonBackup()" class="py-2 rounded-xl accent-bg font-bold cursor-pointer">Export Full JSON</button>
+              <button onclick="showToast('iCloud / Cloud snapshot ready!')" class="py-2 rounded-xl accent-chip font-bold cursor-pointer">Cloud Snapshot</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ================= SETTINGS ACTION HELPERS ================= */
+    function addCustomAiMemory() {
+      document.getElementById('ai-memory-add-box')?.classList.toggle('hidden');
+    }
+    function saveNewAiMemory() {
+      const inp = document.getElementById('new-mem-input');
+      if (inp && inp.value.trim()) {
+        state.aiMemory.unshift(inp.value.trim());
+        renderCurrentModule();
+        showToast('Memory added to AURAA');
+      }
+    }
+    function saveDiaryPin() {
+      const v = document.getElementById('pin-input-box')?.value?.trim();
+      if (!v || v.length !== 4 || !/^\d{4}$/.test(v)) { showToast('Enter exactly 4 digits'); return; }
+      state.diaryPin = v;
+      localStorage.setItem('raa_proto_pin', v);
+      showToast('Diary PIN updated cleanly');
+    }
+    function submitPasswordChange() {
+      const n = document.getElementById('pw-new')?.value || '';
+      const c = document.getElementById('pw-conf')?.value || '';
+      if (n.length < 4 || n !== c) { showToast('Passwords must match (min 4 chars)'); return; }
+      showToast('Account password updated cleanly');
+    }
+    function testBrowserNotification() {
+      if (!('Notification' in window)) { showToast('In-App Alert tested cleanly!'); return; }
+      if (Notification.permission === 'granted') {
+        new Notification("Raa's Diary", { body: 'iOS 26/27 Live Reminder check succeeded!' });
+        showToast('Notification dispatched!');
+      } else {
+        Notification.requestPermission().then(p => showToast(p === 'granted' ? 'Permission granted!' : 'In-App fallback active'));
+      }
+    }
+    function exportIcsCalendar() {
+      const ics = [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Raas Diary//Life OS//EN',
+        ...state.tasks.map(t => `BEGIN:VEVENT\nSUMMARY:${t.title}\nDESCRIPTION:${t.category} (${t.priority})\nDTSTART:20261126T090000Z\nDTEND:20261126T100000Z\nEND:VEVENT`),
+        'END:VCALENDAR'
+      ].join('\n');
+      const a = document.createElement('a');
+      a.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+      a.download = 'Raas-Diary-Schedule.ics';
+      a.click();
+      showToast('Exported .ICS Calendar!');
+    }
+    function exportFullJsonBackup() {
+      const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), tasks: state.tasks, routines: state.routines, alarms: state.alarms, goals: state.goals, handwriting: state.handwriting, settings: state.settings }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'Raas-Diary-Backup.json';
+      a.click();
+      showToast('Full JSON Backup downloaded!');
+    }
+
+    /* ================= AI & HANDWRITING HELPERS ================= */
+    function drawAiSineWave() {
+      const c = document.getElementById('sine-wave-thread');
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      let t = 0;
+      function frame() {
+        if (!document.getElementById('sine-wave-thread')) return;
+        t += 0.06;
+        ctx.clearRect(0, 0, c.width, c.height);
+        const col = state.customAccent || THEMES[state.theme].accent;
+        for (let k = 0; k < 2; k++) {
+          ctx.beginPath();
+          ctx.strokeStyle = k === 0 ? col : (THEMES[state.theme].isLight ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.35)');
+          ctx.lineWidth = k === 0 ? 2.2 : 1.2;
+          for (let x = 0; x <= c.width; x += 4) {
+            const env = Math.sin((x / c.width) * Math.PI);
+            const y = c.height / 2 + Math.sin(x * 0.05 + t + k * 1.3) * 14 * env;
+            if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function sendAiProto(txt) {
+      if (!txt || !txt.trim()) return;
+      const id = Date.now();
+      state.aiMessages.push({ id, role: 'user', text: txt.trim() });
+      const low = txt.toLowerCase();
+      let reply = 'Got it Raa! How else can I assist?';
+      let action = '';
+      let undoPayload = null;
+
+      if (low.includes('task') || low.includes('bank') || low.includes('alarm') || low.includes('vage')) {
+        const newTaskId = id + 2;
+        const newAlarmId = id + 3;
+        state.tasks.unshift({ id: newTaskId, title: txt.slice(0, 32), time: '28 Nov · 10:00 AM', dayType: 'Upcoming', priority: 'High', category: 'Personal', done: false });
+        state.alarms.unshift({ id: newAlarmId, title: 'AURAA Reminder', time: '10:00 AM', repeat: '28 Nov', tone: 'Crystal Chime', enabled: true });
+        reply = 'થઈ ગયું Raa! મેં 28 Nov સવારે 10:00 AM માટે ટાસ્ક અને એલાર્મ બંને સેવ કરી લીધા છે.';
+        action = 'Added Task & Alarm (Tap Undo to revert)';
+        undoPayload = { type: 'task_alarm', taskId: newTaskId, alarmId: newAlarmId };
+      } else if (low.includes('water')) {
+        state.waterMl = Math.min(5000, state.waterMl + 250);
+        reply = `Logged +250 ml! Today total is ${state.waterMl} ml out of ${state.waterGoal} ml.`;
+        action = 'Water +250ml Logged';
+        undoPayload = { type: 'water', ml: 250 };
+      } else {
+        reply = `You completed ${state.tasks.filter(t => t.done).length} of ${state.tasks.length} tasks and logged ${state.waterMl} ml water today.`;
+      }
+      state.aiMessages.push({ id: id + 1, role: 'ai', text: reply, action, undoPayload });
+      renderCurrentModule();
+    }
+
+    function undoAiProto(msgId) {
+      const target = state.aiMessages.find(m => m.id === msgId);
+      if (target && target.undoPayload) {
+        if (target.undoPayload.type === 'task_alarm') {
+          state.tasks = state.tasks.filter(t => t.id !== target.undoPayload.taskId);
+          state.alarms = state.alarms.filter(a => a.id !== target.undoPayload.alarmId);
+        } else if (target.undoPayload.type === 'water') {
+          state.waterMl = Math.max(0, state.waterMl - target.undoPayload.ml);
+        }
+        target.action = '';
+        target.text = 'Action cleanly undone.';
+        showToast('AI action reverted!');
+      }
+      renderCurrentModule();
+    }
+
+    function clearAiProto() {
+      state.aiMessages = [];
+      renderCurrentModule();
+    }
+
+    function startSpeechToAi() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { sendAiProto('28 tarikh e savare 10 vage bank nu kam che, task ane alarm set kar'); return; }
+      const r = new SR(); r.lang = 'en-IN';
+      r.onresult = (e) => sendAiProto(e.results[0][0].transcript);
+      r.onerror = () => sendAiProto('28 tarikh e savare 10 vage bank nu kam che, task set kar');
+      r.start();
+    }
+
+    function renderHwGuidedGrid() {
+      const el = document.getElementById('hw-guided-grid');
+      if (!el) return;
+      const chars = ['A','B','C','D','a','b','c','d','ક','ખ','ગ','મ','ર','ત','ન','૦'];
+      el.innerHTML = chars.map(ch => `
+        <div class="border border-slate-300 rounded p-1">
+          <span class="text-[9px] text-slate-400 block">${ch}</span>
+          <span class="handwritten-script text-sm font-bold" style="color:${state.handwriting.inkColor}">${ch}</span>
+        </div>
+      `).join('');
+    }
+
+    function openHandwritingModal() {
+      document.getElementById('az-sheet-modal').classList.remove('hidden');
+      renderHwGuidedGrid();
+      const img = document.getElementById('hw-uploaded-img-preview');
+      const ph = document.getElementById('hw-uploaded-placeholder');
+      if (state.handwriting.profileThumb) {
+        img.src = state.handwriting.profileThumb;
+        img.classList.remove('hidden');
+        ph.classList.add('hidden');
+      }
+    }
+
+    function switchHwTab(tab) {
+      const autoBtn = document.getElementById('hw-tab-auto');
+      const guidBtn = document.getElementById('hw-tab-guided');
+      document.getElementById('hw-panel-auto').classList.toggle('hidden', tab !== 'auto');
+      document.getElementById('hw-panel-guided').classList.toggle('hidden', tab !== 'guided');
+      autoBtn.className = tab === 'auto' ? 'py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold cursor-pointer' : 'py-1.5 rounded-lg text-slate-300 font-semibold cursor-pointer';
+      guidBtn.className = tab === 'guided' ? 'py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold cursor-pointer' : 'py-1.5 rounded-lg text-slate-300 font-semibold cursor-pointer';
+    }
+
+    function updateSlantAngle(deg) {
+      state.handwriting.slantDeg = Number(deg);
+      localStorage.setItem('raa_proto_hw_slant', deg);
+      document.getElementById('hw-slant-lbl').textContent = deg + '°';
+      document.getElementById('hw-slant-readout').textContent = deg + '°';
+      if (state.activeModule === 'notes') renderCurrentModule();
+    }
+
+    function setDiaryPaper(style) { state.handwriting.paperStyle = style; renderCurrentModule(); }
+    function setDiaryInk(col) {
+      state.handwriting.inkColor = col;
+      localStorage.setItem('raa_proto_hw_ink', col);
+      renderCurrentModule();
+    }
+    function saveDiaryDraft(html) {
+      state.handwriting.diaryHtml = html;
+      localStorage.setItem('raa_proto_diary_html', html);
+    }
+
+    function handleRealHandwritingPhoto(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = 96; c.height = 72;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        let r = 0, g = 0, b = 0, cnt = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          const lum = 0.299 * px[i] + 0.587 * px[i+1] + 0.114 * px[i+2];
+          if (lum < 155) { r += px[i]; g += px[i+1]; b += px[i+2]; cnt++; }
+        }
+        const hex = cnt > 5 ? `rgb(${Math.round(r/cnt)}, ${Math.round(g/cnt)}, ${Math.round(b/cnt)})` : '#1e3a8a';
+        const thumbUrl = c.toDataURL('image/jpeg', 0.8);
+        state.handwriting.profileName = file.name.slice(0, 22);
+        state.handwriting.profileThumb = thumbUrl;
+        state.handwriting.inkColor = hex;
+        localStorage.setItem('raa_proto_hw_name', state.handwriting.profileName);
+        localStorage.setItem('raa_proto_hw_thumb', thumbUrl);
+        localStorage.setItem('raa_proto_hw_ink', hex);
+        logHistory('Diary', `Calibrated handwriting from ${state.handwriting.profileName}`);
+        document.getElementById('az-sheet-modal').classList.add('hidden');
+        renderCurrentModule();
+        showToast('Handwriting Ink & Profile Saved Permanently!');
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    function dictateToDiary() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { appendDemoDictation(); return; }
+      const btn = document.getElementById('diary-mic-btn');
+      btn?.classList.add('animate-pulse');
+      const r = new SR(); r.lang = 'en-IN';
+      r.onresult = (e) => {
+        const txt = e.results[0][0].transcript;
+        const ed = document.getElementById('live-diary-editor');
+        if (ed) {
+          const p = document.createElement('p');
+          p.textContent = txt;
+          ed.appendChild(p);
+          saveDiaryDraft(ed.innerHTML);
+        }
+        btn?.classList.remove('animate-pulse');
+      };
+      r.onerror = () => { btn?.classList.remove('animate-pulse'); appendDemoDictation(); };
+      r.start();
+    }
+
+    function appendDemoDictation() {
+      const ed = document.getElementById('live-diary-editor');
+      if (!ed) return;
+      const p = document.createElement('p');
+      p.textContent = 'Voice note added seamlessly in my own ink & handwriting!';
+      ed.appendChild(p);
+      saveDiaryDraft(ed.innerHTML);
+      showToast('Added voice entry in handwriting');
+    }
+
+    function exportDiaryPng() {
+      const hw = state.handwriting;
+      const bgMap = {
+        'paper-white-ruled': '#ffffff', 'paper-cream': '#faf6eb', 'paper-muji': '#fdfdfd',
+        'paper-obsidian': '#0b111e', 'paper-vintage': '#efe4ce', 'paper-plain': '#ffffff'
+      };
+      const c = document.createElement('canvas');
+      c.width = 960; c.height = 1280;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bgMap[hw.paperStyle] || '#faf6eb';
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      if (hw.paperStyle !== 'paper-plain') {
+        ctx.strokeStyle = hw.paperStyle === 'paper-obsidian' ? 'rgba(56,189,248,0.16)' : 'rgba(59,130,246,0.18)';
+        ctx.lineWidth = 1.5;
+        for (let y = 140; y < 1200; y += 46) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke(); }
+        if (hw.paperStyle !== 'paper-muji' && hw.paperStyle !== 'paper-obsidian') {
+          ctx.strokeStyle = 'rgba(220,38,38,0.28)';
+          ctx.beginPath(); ctx.moveTo(92, 0); ctx.lineTo(92, c.height); ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = hw.paperStyle === 'paper-obsidian' ? '#e0f2fe' : (hw.inkColor || '#1e3a8a');
+      ctx.font = 'italic 30px "Bradley Hand", "Segoe Script", cursive';
+      ctx.fillText("Raa's Diary — Thursday, 26 Nov 2026", 114, 96);
+
+      const raw = (document.getElementById('live-diary-editor')?.innerText || '').trim();
+      const paragraphs = raw.split('\n');
+      let lineY = 178;
+      paragraphs.forEach(para => {
+        const words = para.split(' ');
+        let cur = '';
+        words.forEach(w => {
+          const test = cur + (cur ? ' ' : '') + w;
+          if (ctx.measureText(test).width > 790) {
+            ctx.fillText(cur, 114, lineY);
+            cur = w; lineY += 46;
+          } else cur = test;
+        });
+        if (cur) { ctx.fillText(cur, 114, lineY); lineY += 46; }
+      });
+
+      const a = document.createElement('a');
+      a.download = 'Raas-Diary-Handwritten.png';
+      a.href = c.toDataURL('image/png');
+      a.click();
+      showToast('High-Res Handwriting PNG downloaded!');
+    }
+
+    /* ================= SPLASH & DYNAMIC ISLAND ALARM ================= */
+    function showHelloSplash() {
+      const s = document.getElementById('app-hello-splash');
+      s.classList.remove('hidden');
+      s.style.opacity = '1';
+      const p = document.getElementById('hello-svg-path');
+      p.style.animation = 'none'; void p.offsetWidth; p.style.animation = '';
+      setTimeout(() => { if (!s.classList.contains('hidden')) hideHelloSplash(); }, 2300);
+    }
+    function hideHelloSplash() {
+      const s = document.getElementById('app-hello-splash');
+      s.style.opacity = '0';
+      setTimeout(() => s.classList.add('hidden'), 450);
+    }
+
+    function toggleRingTest() {
+      state.ringing = !state.ringing;
+      const di = document.getElementById('dynamic-island-pill');
+      const txt = document.getElementById('di-text');
+      const btn = document.getElementById('di-stop-btn');
+      const dot = document.getElementById('di-dot');
+      if (state.ringing) {
+        di.className = 'h-7 px-3 rounded-full bg-black text-white flex items-center justify-center gap-2 cursor-pointer shadow-xl border border-amber-400/50';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
+        txt.classList.remove('hidden'); btn.classList.remove('hidden');
+      } else stopRingTest();
+    }
+    function stopRingTest() {
+      state.ringing = false;
+      const di = document.getElementById('dynamic-island-pill');
+      document.getElementById('di-text').classList.add('hidden');
+      document.getElementById('di-stop-btn').classList.add('hidden');
+      document.getElementById('di-dot').className = 'w-1.5 h-1.5 rounded-full bg-white/30';
+      if (state.device === 'android') {
+        document.getElementById('di-dot').classList.add('hidden');
+        di.className = 'w-4 h-4 rounded-full bg-black border border-white/15 cursor-pointer';
+      } else {
+        di.className = 'h-6 px-3 rounded-full bg-black text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg border border-white/15';
+      }
+    }
+
+    let focusInt = null;
+    function toggleFocusTimer() {
+      state.focusRunning = !state.focusRunning;
+      if (focusInt) clearInterval(focusInt);
+      if (state.focusRunning) {
+        focusInt = setInterval(() => {
+          if (state.focusSeconds > 0) {
+            state.focusSeconds--;
+            if (state.activeModule === 'focus') renderCurrentModule();
+          } else {
+            state.focusRunning = false;
+            clearInterval(focusInt);
+            state.focusCompleted++;
+            showToast('Focus Session Completed!');
+            renderCurrentModule();
+          }
+        }, 1000);
+      }
+      renderCurrentModule();
+    }
+
+    /* INIT BOOTSTRAP */
+    renderPopoverModules();
+    renderPcSidebar();
+    applyTheme('whiteFrost');
+    setDevice('iphone');
+    openModule('dashboard', 0);
+  </script>
+</body>
+</html>
